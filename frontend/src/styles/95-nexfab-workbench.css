@@ -753,3 +753,46 @@
     flex-wrap: wrap;
   }
 }
+
+/* === V3.12 导航色条与工作台旧版折叠区 === */
+.nf-v312-sidebar .nf-mod-section {
+  border-left: 3px solid transparent;
+  transition: border-color .15s ease;
+}
+.nf-v312-sidebar .nf-mod-section[open] {
+  border-left-color: var(--nf-mod-color, #185FA5);
+}
+.nf-v312-sidebar .nf-mod-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nf-mod-color, #185FA5);
+  flex-shrink: 0;
+}
+.nf-legacy-dash-fold {
+  margin-top: 14px;
+  border: 1px dashed var(--line, #cbd5e1);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  padding: 10px 14px;
+}
+.nf-legacy-dash-fold > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted, #64748b);
+  user-select: none;
+  list-style: none;
+}
+.nf-legacy-dash-fold > summary::before {
+  content: "▸ ";
+  color: var(--brand, #185FA5);
+}
+.nf-legacy-dash-fold[open] > summary::before {
+  content: "▾ ";
+}
+.nf-legacy-dash-inner {
+  margin-top: 14px;
+  display: grid;
+  gap: 14px;
+}

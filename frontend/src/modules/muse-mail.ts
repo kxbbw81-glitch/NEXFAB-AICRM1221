@@ -68,6 +68,17 @@ interface MuseMailMessage {
   sentAt: string;
 }
 
+interface MuseSyncStatus {
+  online: boolean;
+  syncRunning: boolean;
+  lastHeartbeatAt: string;
+  lastTriggerAt: string;
+  latestMessageAt: string;
+  pendingOutboxCount: number;
+  failedOutboxCount: number;
+  sentCount: number;
+}
+
 interface MuseOverviewResponse {
   isSupervisor: boolean;
   stats: {
@@ -77,16 +88,21 @@ interface MuseOverviewResponse {
     suggestTakeoverCount: number;
     humanTakeoverCount: number;
     totalMuseReplies: number;
+    totalOutboundCount?: number;
+    inboxPendingCount?: number;
   };
+  syncStatus?: MuseSyncStatus;
   mailboxes: string[];
   threads: MuseMailThread[];
 }
 
 interface MuseMailOutboxItem {
   id: string;
+  threadId?: string;
   mailbox: string;
   toEmail: string;
   subject: string;
+  bodyText?: string;
   status: "pending" | "sent" | "failed";
   errorMessage: string;
   createdByName: string;
@@ -94,21 +110,41 @@ interface MuseMailOutboxItem {
   sentAt: string;
 }
 
+type MailBoxViewTab = "all" | "inbox" | "sent" | "queue";
+
+let mmAutoPollTimer: number | null = null;
+
 const mmState = {
   loading: false,
   analyzing: false,
   sendingReply: false,
+  syncingNow: false,
   isSupervisor: false,
+  viewTab: "all" as MailBoxViewTab,
   stats: {
     totalThreads: 0,
     todayActive: 0,
     gradeACount: 0,
     suggestTakeoverCount: 0,
     humanTakeoverCount: 0,
-    totalMuseReplies: 0
+    totalMuseReplies: 0,
+    totalOutboundCount: 0,
+    inboxPendingCount: 0
   },
+  syncStatus: {
+    online: false,
+    syncRunning: false,
+    lastHeartbeatAt: "",
+    lastTriggerAt: "",
+    latestMessageAt: "",
+    pendingOutboxCount: 0,
+    failedOutboxCount: 0,
+    sentCount: 0
+  } as MuseSyncStatus,
   mailboxes: [] as string[],
   threads: [] as MuseMailThread[],
+  outboxList: [] as MuseMailOutboxItem[],
+  sentMessages: [] as MuseMailMessage[],
   selectedThreadId: "",
   activeThread: null as MuseMailThread | null,
   activeMessages: [] as MuseMailMessage[],
@@ -207,7 +243,13 @@ async function fetchOverview() {
   try {
     const data = await api<MuseOverviewResponse>(`/api/muse-mail/overview?${params.toString()}`);
     mmState.isSupervisor = Boolean(data.isSupervisor);
-    mmState.stats = data.stats;
+    mmState.stats = {
+      ...mmState.stats,
+      ...data.stats,
+      totalOutboundCount: data.stats.totalOutboundCount ?? data.stats.totalMuseReplies ?? 0,
+      inboxPendingCount: data.stats.inboxPendingCount ?? 0
+    };
+    if (data.syncStatus) mmState.syncStatus = data.syncStatus;
     mmState.mailboxes = data.mailboxes || [];
     mmState.threads = data.threads || [];
     if (!mmState.selectedThreadId && mmState.threads.length) {
@@ -218,6 +260,84 @@ async function fetchOverview() {
   } finally {
     mmState.loading = false;
   }
+}
+
+async function fetchOutboxAndSent() {
+  const data = await api<{ outbox: MuseMailOutboxItem[]; sentMessages: MuseMailMessage[]; syncStatus?: MuseSyncStatus }>("/api/muse-mail/outbox");
+  mmState.outboxList = data.outbox || [];
+  mmState.sentMessages = data.sentMessages || [];
+  if (data.syncStatus) mmState.syncStatus = data.syncStatus;
+}
+
+function openComposeEmailModal() {
+  const boxOptions = mmState.mailboxes.length
+    ? mmState.mailboxes
+    : ["sales@nexfab3d.com", "info@nexfab3d.com", "support@nexfab3d.com"];
+  openModal(
+    "✉️ 写新邮件（通过 Hostinger 通道直接发出）",
+    `
+      <div style="display:grid;gap:12px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label style="display:grid;gap:4px;font-size:12.5px;">
+            <span>选择发件邮箱</span>
+            <select id="mmComposeMailbox" class="select">
+              ${boxOptions.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join("")}
+            </select>
+          </label>
+          <label style="display:grid;gap:4px;font-size:12.5px;">
+            <span>收件人邮箱 *</span>
+            <input type="email" id="mmComposeTo" placeholder="buyer@company.com" />
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label style="display:grid;gap:4px;font-size:12.5px;">
+            <span>客户公司名称（选填）</span>
+            <input type="text" id="mmComposeCompany" placeholder="如 Acme 3D Ltd" />
+          </label>
+          <label style="display:grid;gap:4px;font-size:12.5px;">
+            <span>邮件主题 *</span>
+            <input type="text" id="mmComposeSubject" placeholder="Quotation / Follow-up for 3D Printing Filament" />
+          </label>
+        </div>
+        <label style="display:grid;gap:4px;font-size:12.5px;">
+          <span>邮件正文 *</span>
+          <textarea id="mmComposeBody" rows="8" placeholder="Dear ...&#10;&#10;Thank you for your inquiry..."></textarea>
+        </label>
+        <p style="margin:0;font-size:12px;color:var(--muted,#64748b);">提交后将立即进入 Hostinger 发信队列（约 20 秒内投递），并自动归入「发件箱」与客户往来会话。</p>
+      </div>
+    `,
+    `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="button" id="mmComposeSubmitBtn">立即发送邮件</button>`
+  );
+
+  qs<HTMLButtonElement>("#mmComposeSubmitBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const mailbox = qs<HTMLSelectElement>("#mmComposeMailbox")?.value.trim() || "";
+    const toEmail = qs<HTMLInputElement>("#mmComposeTo")?.value.trim() || "";
+    const company = qs<HTMLInputElement>("#mmComposeCompany")?.value.trim() || "";
+    const subject = qs<HTMLInputElement>("#mmComposeSubject")?.value.trim() || "";
+    const bodyText = qs<HTMLTextAreaElement>("#mmComposeBody")?.value.trim() || "";
+    if (!toEmail || !subject || !bodyText) {
+      toast("请填写完整的收件人邮箱、主题与正文");
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "提交发送中...";
+    try {
+      const res = await api<{ ok: boolean; threadId: string }>("/api/muse-mail/compose", {
+        method: "POST",
+        body: JSON.stringify({ mailbox, toEmail, company, subject, bodyText })
+      });
+      toast("已加入 Hostinger 发信队列，约 20 秒内投递");
+      qs<HTMLButtonElement>("[data-close-modal]")?.click();
+      mmState.selectedThreadId = res.threadId || mmState.selectedThreadId;
+      mmState.viewTab = "queue";
+      await renderMuseMail();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "发送失败");
+      btn.disabled = false;
+      btn.textContent = "立即发送邮件";
+    }
+  });
 }
 
 async function fetchThreadDetail(threadId: string) {
@@ -350,34 +470,70 @@ function renderPanelHtml() {
   const root = qs<HTMLElement>("#muse-mail");
   if (!root) return;
 
-  const { stats, mailboxes, threads, activeThread, activeMessages, isSupervisor } = mmState;
+  const { stats, syncStatus, mailboxes, threads, activeThread, activeMessages, isSupervisor, viewTab } = mmState;
   const ai = activeThread?.aiAnalysis || null;
+  const displayThreads = viewTab === "inbox" ? threads.filter((t) => t.lastDirection === "inbound") : threads;
+  const hbLabel = syncStatus.online
+    ? `实时同步在线 · 心跳 ${fmtTime(syncStatus.lastHeartbeatAt)}`
+    : syncStatus.latestMessageAt
+      ? `自动同步待命 · 最新邮件 ${fmtTime(syncStatus.latestMessageAt)}`
+      : "同步待连接";
+
+  const sentRows = mmState.sentMessages.filter((m) => {
+    if (mmState.filterMailbox && m.mailbox.toLowerCase() !== mmState.filterMailbox.toLowerCase()) return false;
+    if (mmState.filterQuery) {
+      const q = mmState.filterQuery.toLowerCase();
+      if (!`${m.mailbox} ${m.toEmail} ${m.subject} ${m.bodyText}`.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+
+  const queueRows = mmState.outboxList.filter((o) => {
+    if (mmState.filterMailbox && o.mailbox.toLowerCase() !== mmState.filterMailbox.toLowerCase()) return false;
+    if (mmState.filterQuery) {
+      const q = mmState.filterQuery.toLowerCase();
+      if (!`${o.mailbox} ${o.toEmail} ${o.subject} ${o.createdByName}`.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
 
   root.innerHTML = `
     <div class="mm-wrap">
       <header class="mm-topbar">
         <div>
-          <p class="eyebrow" style="margin:0;font-size:11.5px;color:var(--brand,#0f766e);font-weight:600;">MAIL COLLABORATION · 全邮箱白盒协同与 AI 客户分析</p>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px;">
+            <p class="eyebrow" style="margin:0;font-size:11.5px;color:var(--brand,#185FA5);font-weight:700;">MAIL COLLABORATION · 15 邮箱实时协同</p>
+            <span class="mm-sync-pill ${syncStatus.online ? "is-online" : "is-idle"}">
+              <i></i>${escapeHtml(hbLabel)}
+            </span>
+          </div>
           <h1>邮件协同与客户分析</h1>
           <p class="mm-sub">
-            ${isSupervisor ? "主管/管理员视图：全团队全部邮箱透明可见 · 自动串联同一客户全部来信与发信并提炼 AI 洞察" : "业务员视图：展示归属您的客户往来邮件、自动回复记录与 AI 分析"}
+            ${isSupervisor ? "主管/管理员视图：全团队 15 邮箱透明可见 · 支持实时同步、独立发件箱、直接写信与多封邮件 AI 洞察" : "业务员视图：展示归属您的客户往来邮件、发件箱记录与 AI 分析"}
           </p>
         </div>
         <div class="mm-actions">
-          <button class="btn" type="button" id="mmExportCsvBtn">导出分析总表 (Excel)</button>
+          <button class="btn btn-primary" type="button" id="mmComposeBtn">✉️ 写新邮件</button>
+          <button class="btn" type="button" id="mmSyncNowBtn" ${mmState.syncingNow ? "disabled" : ""}>${mmState.syncingNow ? "同步中..." : "⚡ 立即同步"}</button>
           <button class="btn" type="button" id="mmBatchAnalyzeBtn">批量 AI 复盘</button>
-          ${isSupervisor ? `<button class="btn" type="button" id="mmSimulateBtn">模拟联调</button>` : ""}
-          ${isSupervisor ? `<button class="btn btn-primary" type="button" id="mmConfigBtn">同步密钥 / 接入配置</button>` : ""}
-          <button class="btn" type="button" id="mmRefreshBtn">刷新</button>
+          <button class="btn" type="button" id="mmExportCsvBtn">导出 Excel</button>
+          ${isSupervisor ? `<button class="btn" type="button" id="mmConfigBtn" title="查看同步密钥与 Webhook 接入配置">⚙ 管理员接入</button>` : ""}
         </div>
       </header>
 
       <div class="mm-kpis">
         <div class="mm-kpi"><span>全部客户会话</span><b>${stats.totalThreads}</b></div>
         <div class="mm-kpi brand"><span>A 类高意向客户</span><b>${stats.gradeACount}</b></div>
-        <div class="mm-kpi warn"><span>建议人工接管</span><b>${stats.suggestTakeoverCount}</b></div>
-        <div class="mm-kpi"><span>已人工接管</span><b>${stats.humanTakeoverCount}</b></div>
-        <div class="mm-kpi"><span>Muse 累计自动回复</span><b>${stats.totalMuseReplies}</b></div>
+        <div class="mm-kpi warn"><span>收件箱待回复</span><b>${stats.inboxPendingCount || 0}</b></div>
+        <div class="mm-kpi"><span>发件箱累计已发</span><b>${stats.totalOutboundCount || stats.totalMuseReplies}</b></div>
+        <div class="mm-kpi ${syncStatus.failedOutboxCount > 0 ? "warn" : ""}"><span>发送队列待发 / 失败</span><b>${syncStatus.pendingOutboxCount} / ${syncStatus.failedOutboxCount}</b></div>
+      </div>
+
+      <div class="mm-view-tabs" role="tablist">
+        <button type="button" class="mm-vtab ${viewTab === "all" ? "is-active" : ""}" data-mm-tab="all">全部会话 (${threads.length})</button>
+        <button type="button" class="mm-vtab ${viewTab === "inbox" ? "is-active" : ""}" data-mm-tab="inbox">📥 收件箱 · 待回复 (${threads.filter((t) => t.lastDirection === "inbound").length})</button>
+        <button type="button" class="mm-vtab ${viewTab === "sent" ? "is-active" : ""}" data-mm-tab="sent">📤 发件箱 · 已发送 (${stats.totalOutboundCount || mmState.sentMessages.length})</button>
+        <button type="button" class="mm-vtab ${viewTab === "queue" ? "is-active" : ""}" data-mm-tab="queue">⏳ 发送队列 / 出箱 (${syncStatus.pendingOutboxCount + syncStatus.failedOutboxCount})</button>
       </div>
 
       <div class="mm-filters">
@@ -400,17 +556,82 @@ function renderPanelHtml() {
         </select>
       </div>
 
+      ${viewTab === "sent" ? `
+        <div class="mm-panel" style="max-height:none;">
+          <div class="mm-panel-head">
+            <div>
+              <b>📤 发件箱 · 全部已发邮件（最近 ${sentRows.length} 封）</b>
+              <small>汇总全部 15 个公司邮箱通过 CRM 或 Muse 发出的邮件，点击「进入会话」查看完整上下文</small>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="mm-outbox-table">
+              <thead>
+                <tr><th>发信时间</th><th>发件邮箱</th><th>收件人</th><th>邮件主题</th><th>发送方式</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                ${sentRows.length ? sentRows.map((m) => `
+                  <tr>
+                    <td style="white-space:nowrap;">${escapeHtml(fmtTime(m.sentAt))}</td>
+                    <td>${escapeHtml(m.mailbox || m.fromEmail)}</td>
+                    <td>${escapeHtml(m.toEmail)}</td>
+                    <td><strong>${escapeHtml(m.subject)}</strong><div style="font-size:11.5px;color:#64748b;">${escapeHtml((m.bodyText || "").replace(/\s+/g, " ").slice(0, 90))}</div></td>
+                    <td><span class="mm-badge ${m.direction === "outbound_human" ? "human" : "ai"}">${escapeHtml(directionLabel(m.direction))}</span></td>
+                    <td><button type="button" class="btn btn-sm" data-mm-open-thread="${escapeHtml(m.threadId)}">进入会话</button></td>
+                  </tr>
+                `).join("") : `<tr><td colspan="6" class="mm-empty">暂无已发邮件记录</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : viewTab === "queue" ? `
+        <div class="mm-panel" style="max-height:none;">
+          <div class="mm-panel-head">
+            <div>
+              <b>⏳ Hostinger 发送队列 / 出箱监控（最近 ${queueRows.length} 条）</b>
+              <small>CRM 发出的邮件每 20 秒由 LM-01 常驻通道自动投递；失败记录可一键重试</small>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="mm-outbox-table">
+              <thead>
+                <tr><th>提交时间</th><th>发件邮箱</th><th>收件人</th><th>主题</th><th>提交人</th><th>投递状态</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                ${queueRows.length ? queueRows.map((o) => `
+                  <tr>
+                    <td style="white-space:nowrap;">${escapeHtml(fmtTime(o.createdAt))}</td>
+                    <td>${escapeHtml(o.mailbox)}</td>
+                    <td>${escapeHtml(o.toEmail)}</td>
+                    <td><strong>${escapeHtml(o.subject)}</strong></td>
+                    <td>${escapeHtml(o.createdByName || "—")}</td>
+                    <td>
+                      <span class="mm-badge ${o.status === "sent" ? "grade-A" : o.status === "failed" ? "alert" : "human"}">
+                        ${o.status === "sent" ? `已投递 (${fmtTime(o.sentAt)})` : o.status === "failed" ? `失败: ${escapeHtml(o.errorMessage || "请重试")}` : "排队投递中..."}
+                      </span>
+                    </td>
+                    <td style="white-space:nowrap;">
+                      ${o.status === "failed" ? `<button type="button" class="btn btn-sm btn-primary" data-mm-retry-outbox="${escapeHtml(o.id)}">重试发送</button>` : ""}
+                      ${o.threadId ? `<button type="button" class="btn btn-sm" data-mm-open-thread="${escapeHtml(o.threadId)}">查看会话</button>` : ""}
+                    </td>
+                  </tr>
+                `).join("") : `<tr><td colspan="7" class="mm-empty">当前发信队列为空</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : `
       <div class="mm-board">
         <!-- 左栏：按客户聚合的会话列表 -->
         <div class="mm-panel">
           <div class="mm-panel-head">
             <div>
-              <b>客户会话列表 (${threads.length})</b>
+              <b>${viewTab === "inbox" ? "待回复客户会话" : "客户会话列表"} (${displayThreads.length})</b>
               <small>同一客户多封往来自动合并</small>
             </div>
           </div>
           <div class="mm-panel-body" id="mmThreadList">
-            ${threads.length ? threads.map((t) => `
+            ${displayThreads.length ? displayThreads.map((t) => `
               <div class="mm-thread-item ${t.id === mmState.selectedThreadId ? "is-active" : ""}" data-thread-id="${escapeHtml(t.id)}">
                 <div class="mm-thread-top">
                   <span class="mm-thread-company">${escapeHtml(t.company || t.customerName || t.customerEmail)}</span>
@@ -420,7 +641,7 @@ function renderPanelHtml() {
                   ${t.intentGrade ? `<span class="mm-badge grade-${t.intentGrade}">${t.intentGrade}类</span>` : ""}
                   ${takeoverBadge(t.takeoverStatus)}
                   ${t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover ? `<span class="mm-badge alert">建议接管</span>` : ""}
-                  <span>共 ${t.messageCount} 封（客${t.inboundCount} / AI${t.museReplyCount}）</span>
+                  <span>共 ${t.messageCount} 封（客${t.inboundCount} / 发${t.museReplyCount + t.humanReplyCount}）</span>
                 </div>
                 <div class="mm-thread-subject">${escapeHtml(t.subjectLatest)}</div>
                 <div class="mm-thread-snippet">${escapeHtml(t.snippetLatest || t.customerEmail)}</div>
@@ -432,8 +653,7 @@ function renderPanelHtml() {
               </div>
             `).join("") : `
               <div class="mm-empty">
-                <p>暂无 Muse 同步过来的客户邮件会话。</p>
-                ${isSupervisor ? `<p>点击右上角 <strong>「Muse 接入配置 / Token」</strong> 获取 Webhook 地址，或点 <strong>「模拟推入多轮对话」</strong> 立即体验效果。</p>` : ""}
+                <p>当前筛选下暂无客户邮件会话。</p>
               </div>
             `}
           </div>
@@ -571,6 +791,7 @@ function renderPanelHtml() {
           </div>
         </div>
       </div>
+      `}
     </div>
   `;
 
@@ -578,8 +799,61 @@ function renderPanelHtml() {
 }
 
 function bindMuseEvents() {
-  qs<HTMLButtonElement>("#mmRefreshBtn")?.addEventListener("click", () => {
-    void renderMuseMail();
+  qs<HTMLButtonElement>("#mmComposeBtn")?.addEventListener("click", () => {
+    openComposeEmailModal();
+  });
+
+  qs<HTMLButtonElement>("#mmSyncNowBtn")?.addEventListener("click", async () => {
+    if (mmState.syncingNow) return;
+    mmState.syncingNow = true;
+    renderPanelHtml();
+    try {
+      const res = await api<{ message: string; triggered?: boolean }>("/api/muse-mail/sync-now", { method: "POST" });
+      toast(res.message || "已触发邮件同步");
+      await renderMuseMail();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "同步触发失败");
+    } finally {
+      mmState.syncingNow = false;
+      renderPanelHtml();
+    }
+  });
+
+  qs<HTMLElement>("#muse-mail")?.querySelectorAll<HTMLButtonElement>("[data-mm-tab]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const next = (btn.dataset.mmTab || "all") as MailBoxViewTab;
+      mmState.viewTab = next;
+      if (next === "sent" || next === "queue") {
+        await fetchOutboxAndSent().catch(() => undefined);
+      }
+      renderPanelHtml();
+    });
+  });
+
+  qs<HTMLElement>("#muse-mail")?.querySelectorAll<HTMLButtonElement>("[data-mm-open-thread]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.mmOpenThread || "";
+      if (!id) return;
+      mmState.selectedThreadId = id;
+      mmState.viewTab = "all";
+      await fetchThreadDetail(id);
+      renderPanelHtml();
+    });
+  });
+
+  qs<HTMLElement>("#muse-mail")?.querySelectorAll<HTMLButtonElement>("[data-mm-retry-outbox]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.mmRetryOutbox || "";
+      if (!id) return;
+      try {
+        await api(`/api/muse-mail/outbox/${encodeURIComponent(id)}/retry`, { method: "POST" });
+        toast("已重新加入 Hostinger 发信队列，约 20 秒内重试投递");
+        await fetchOutboxAndSent();
+        renderPanelHtml();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "重试失败");
+      }
+    });
   });
 
   qs<HTMLButtonElement>("#mmExportCsvBtn")?.addEventListener("click", () => {
@@ -747,11 +1021,36 @@ function bindMuseEvents() {
   });
 }
 
+function ensureMuseAutoPoll() {
+  if (mmAutoPollTimer !== null) return;
+  mmAutoPollTimer = window.setInterval(async () => {
+    const view = qs<HTMLElement>("#muse-mail");
+    if (!view || !view.classList.contains("active")) return;
+    if (document.activeElement && (document.activeElement.id === "mmNoteInput" || document.activeElement.id === "mmReplySubject" || document.activeElement.id === "mmSearchInput")) {
+      return;
+    }
+    try {
+      await fetchOverview();
+      if (mmState.viewTab === "sent" || mmState.viewTab === "queue") {
+        await fetchOutboxAndSent();
+      }
+      renderPanelHtml();
+    } catch {
+      // ignore transient background poll errors
+    }
+  }, 30_000);
+}
+
 export async function renderMuseMail() {
   try {
     await fetchOverview();
-    await fetchThreadDetail(mmState.selectedThreadId);
+    if (mmState.viewTab === "sent" || mmState.viewTab === "queue") {
+      await fetchOutboxAndSent();
+    } else {
+      await fetchThreadDetail(mmState.selectedThreadId);
+    }
     renderPanelHtml();
+    ensureMuseAutoPoll();
   } catch (err) {
     const root = qs<HTMLElement>("#muse-mail");
     if (root) {

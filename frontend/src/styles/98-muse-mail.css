@@ -114,3 +114,72 @@
   #muse-mail .mm-panel { min-height: 360px; max-height: none; }
   #muse-mail .mm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* === 实时同步状态灯、4视图 Tab 与发件箱表格 === */
+.mm-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+.mm-sync-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.mm-sync-pill.is-online {
+  background: #dcfce7;
+  color: #166534;
+}
+.mm-sync-pill.is-online i {
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, .22);
+}
+.mm-sync-pill.is-idle {
+  background: #fef3c7;
+  color: #92400e;
+}
+.mm-sync-pill.is-idle i {
+  background: #d97706;
+}
+.mm-view-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mm-vtab {
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface, #fff);
+  color: var(--ink, #0f172a);
+  border-radius: 8px;
+  padding: 6px 13px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mm-vtab.is-active {
+  background: var(--brand, #185FA5);
+  border-color: var(--brand, #185FA5);
+  color: #fff;
+}
+.mm-outbox-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.mm-outbox-table th,
+.mm-outbox-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  text-align: left;
+  vertical-align: top;
+}
+.mm-outbox-table th {
+  background: var(--surface-2, #f8fafc);
+  font-weight: 700;
+  color: var(--muted, #475569);
+  white-space: nowrap;
+}

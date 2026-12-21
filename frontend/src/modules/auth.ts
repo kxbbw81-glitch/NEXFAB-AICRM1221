@@ -233,10 +233,43 @@ export function restoreViewAfterExternalJump(): boolean {
   }
 }
 
+function resolveSidebarRoleCode(user: User): "super_admin" | "management" | "sales_manager" | "sales" | "finance" {
+  const email = String(user.email || "").toLowerCase();
+  const name = String(user.name || "");
+  if (email.includes("finance") || name.includes("财务")) return "finance";
+  if (user.role === "super_admin" || email.startsWith("superadmin@")) return "super_admin";
+  if (user.role === "admin") return "management";
+  if (user.role === "manager") return "sales_manager";
+  return "sales";
+}
+
+const V312_DEFAULT_EXPANDED: Record<string, string[]> = {
+  sales: ["workbench", "pipeline", "quote", "comms"],
+  sales_manager: ["workbench", "pipeline", "fulfillment"],
+  finance: ["workbench", "finance", "fulfillment"],
+  management: ["workbench", "finance", "pipeline"],
+  super_admin: ["workbench", "system"]
+};
+
+export function applyNexfabSidebarRoleAccess(user: User) {
+  const roleCode = resolveSidebarRoleCode(user);
+  const defaultOpen = new Set(V312_DEFAULT_EXPANDED[roleCode] || ["workbench"]);
+  qsa<HTMLDetailsElement>(".sidebar details.nf-mod-section[data-nf-module]").forEach((sec) => {
+    const modKey = sec.dataset.nfModule || "";
+    const allowed = (sec.dataset.nfRoles || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const visible = allowed.length === 0 || allowed.includes(roleCode);
+    sec.hidden = !visible;
+    if (visible) {
+      sec.open = defaultOpen.has(modKey);
+    }
+  });
+}
+
 export function applyAuthedUser(user: User) {
   const profileName = `${user.name} / ${roleLabel[user.role]}`;
   document.body.dataset.role = user.role;
   syncWorkspaceAccess(user);
+  applyNexfabSidebarRoleAccess(user);
   qs("#scopeUser")!.textContent = profileName;
   qs("#scopeText")!.textContent = roleScopeText(user);
   qs("#currentAvatar")!.textContent = user.avatar;

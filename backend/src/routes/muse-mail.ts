@@ -451,6 +451,34 @@ function drainAiAnalysisQueue() {
   }
 }
 
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+let lastSyncHeartbeatAt = "";
+let lastSyncTriggerAt = "";
+let syncNowInFlight = false;
+
+function buildSyncStatus(
+  latestMessageAt: string,
+  outbox: Array<{ status: string }>,
+  sentCount: number
+) {
+  const hbMs = lastSyncHeartbeatAt ? Date.parse(lastSyncHeartbeatAt) : 0;
+  const online = Boolean(hbMs && Date.now() - hbMs < 180_000);
+  return {
+    online,
+    syncRunning: syncNowInFlight,
+    lastHeartbeatAt: lastSyncHeartbeatAt,
+    lastTriggerAt: lastSyncTriggerAt,
+    latestMessageAt,
+    pendingOutboxCount: outbox.filter((o) => o.status === "pending").length,
+    failedOutboxCount: outbox.filter((o) => o.status === "failed").length,
+    sentCount
+  };
+}
+
 export function registerMuseMailRoutes(app: Express) {
   // =========================================================================
   // 一、供 Muse 外部系统直接调用的 HTTP API（Header: X-Muse-Token）
@@ -566,6 +594,7 @@ export function registerMuseMailRoutes(app: Express) {
       res.status(401).json({ ok: false, message: "鉴权失败，请检查 X-Muse-Token" });
       return;
     }
+    lastSyncHeartbeatAt = new Date().toISOString();
     const repo = getMuseMailRepository();
     const store = getStore();
     const teamId = auth.config.defaultTeamId || store.users[0]?.teamId || "team_export";
@@ -619,20 +648,215 @@ export function registerMuseMailRoutes(app: Express) {
 
     const mailboxes = [...new Set(visible.map((t) => t.mailbox).filter(Boolean))].sort();
     const todayPrefix = new Date().toISOString().slice(0, 10);
+    const recentOutbox = await repo.listRecentOutbox(user.teamId, 120);
+    const totalOutboundCount = visible.reduce((sum, t) => sum + t.museReplyCount + t.humanReplyCount, 0);
     const stats = {
       totalThreads: visible.length,
       todayActive: visible.filter((t) => t.lastMessageAt.startsWith(todayPrefix)).length,
       gradeACount: visible.filter((t) => t.intentGrade === "A").length,
       suggestTakeoverCount: visible.filter((t) => t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover).length,
       humanTakeoverCount: visible.filter((t) => t.takeoverStatus === "human_takeover").length,
-      totalMuseReplies: visible.reduce((sum, t) => sum + t.museReplyCount, 0)
+      totalMuseReplies: visible.reduce((sum, t) => sum + t.museReplyCount, 0),
+      totalOutboundCount,
+      inboxPendingCount: visible.filter((t) => t.lastDirection === "inbound").length
     };
+    const latestMessageAt = visible[0]?.lastMessageAt || "";
 
     res.json({
       isSupervisor: isSupervisorRole(user.role),
       stats,
+      syncStatus: buildSyncStatus(latestMessageAt, recentOutbox, totalOutboundCount),
       mailboxes,
       threads: filtered
+    });
+  }));
+
+  app.get("/api/muse-mail/outbox", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const allThreads = await repo.listThreads(user.teamId);
+    const visibleThreads = allThreads.filter((t) => canUserSeeThread(user, t));
+    const visibleThreadIds = new Set(visibleThreads.map((t) => t.id));
+    const isSup = isSupervisorRole(user.role);
+
+    const allOutbox = await repo.listRecentOutbox(user.teamId, 150);
+    const allSent = await repo.listOutboundMessages(user.teamId, 200);
+    const outbox = isSup ? allOutbox : allOutbox.filter((o) => !o.threadId || visibleThreadIds.has(o.threadId) || o.createdBy === user.id);
+    const sentMessages = isSup ? allSent : allSent.filter((m) => visibleThreadIds.has(m.threadId));
+
+    res.json({
+      outbox,
+      sentMessages,
+      syncStatus: buildSyncStatus(visibleThreads[0]?.lastMessageAt || "", allOutbox, allSent.length)
+    });
+  }));
+
+  app.post("/api/muse-mail/compose", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const mailbox = cleanEmail(req.body?.mailbox);
+    const toEmail = cleanEmail(req.body?.toEmail);
+    const subject = String(req.body?.subject || "").trim();
+    const bodyText = String(req.body?.bodyText || "").trim();
+    const companyInput = String(req.body?.company || "").trim();
+    if (!mailbox || !mailbox.includes("@")) { res.status(400).json({ message: "请选择有效的公司发件邮箱" }); return; }
+    if (!toEmail || !toEmail.includes("@")) { res.status(400).json({ message: "请填写有效的收件人邮箱" }); return; }
+    if (!subject) { res.status(400).json({ message: "请填写邮件主题" }); return; }
+    if (!bodyText) { res.status(400).json({ message: "请填写邮件正文" }); return; }
+
+    const repo = getMuseMailRepository();
+    const now = new Date().toISOString();
+    const existingThread = await repo.findThreadByCustomerEmail(user.teamId, toEmail, mailbox);
+    const matchedCustomer = existingThread
+      ? undefined
+      : store.customers.find(
+          (c) => c.teamId === user.teamId && (c.email || "").trim().toLowerCase() === toEmail
+        );
+    const thread: MuseMailThread = existingThread || {
+      id: `mthr_${randomUUID().slice(0, 12)}`,
+      teamId: user.teamId,
+      mailbox,
+      customerEmail: toEmail,
+      customerDomain: toEmail.split("@")[1] || "",
+      customerName: matchedCustomer?.contact || toEmail.split("@")[0] || "",
+      company: companyInput || matchedCustomer?.company || toEmail.split("@")[1] || "",
+      country: matchedCustomer?.country || "",
+      customerId: matchedCustomer?.id || "",
+      leadId: "",
+      ownerId: user.id,
+      ownerName: user.name,
+      takeoverStatus: "human_takeover",
+      takeoverBy: user.name,
+      takeoverAt: now,
+      takeoverReason: `${user.name} 主动发信建联`,
+      subjectLatest: subject,
+      snippetLatest: bodyText.replace(/\s+/g, " ").slice(0, 260),
+      lastDirection: "outbound_human",
+      lastMessageAt: now,
+      messageCount: 0,
+      inboundCount: 0,
+      museReplyCount: 0,
+      humanReplyCount: 0,
+      unreadCount: 0,
+      intentGrade: "",
+      stageLabel: "主动发信",
+      aiAnalysis: null,
+      aiAnalyzedAt: "",
+      createdAt: now,
+      updatedAt: now
+    };
+
+    const outboxId = `mout_${randomUUID().slice(0, 12)}`;
+    await repo.insertOutbox({
+      id: outboxId,
+      threadId: thread.id,
+      teamId: user.teamId,
+      mailbox,
+      toEmail,
+      ccEmails: [],
+      subject,
+      bodyText,
+      displayName: user.name || "",
+      status: "pending",
+      errorMessage: "",
+      createdBy: user.id,
+      createdByName: user.name,
+      createdAt: now,
+      sentAt: ""
+    });
+
+    await repo.insertMessage({
+      id: `mmsg_${randomUUID().slice(0, 12)}`,
+      threadId: thread.id,
+      teamId: user.teamId,
+      mailbox,
+      externalMessageId: `crm-outbox:${outboxId}`,
+      externalThreadId: "",
+      direction: "outbound_human",
+      fromEmail: mailbox,
+      fromName: user.name,
+      toEmail,
+      ccEmails: [],
+      subject,
+      bodyText,
+      bodyHtml: "",
+      museRuleName: "CRM 主动发信（Hostinger 发信队列）",
+      museDecision: `由 ${user.name} 在 CRM 新建邮件发送`,
+      sentAt: now,
+      createdAt: now
+    });
+
+    thread.messageCount += 1;
+    thread.humanReplyCount += 1;
+    thread.lastDirection = "outbound_human";
+    thread.lastMessageAt = now;
+    thread.subjectLatest = subject;
+    thread.snippetLatest = bodyText.replace(/\s+/g, " ").slice(0, 260);
+    thread.takeoverStatus = "human_takeover";
+    thread.takeoverBy = user.name;
+    thread.takeoverAt = now;
+    thread.updatedAt = now;
+    await repo.upsertThread(thread);
+
+    res.json({ ok: true, outboxId, threadId: thread.id });
+  }));
+
+  app.post("/api/muse-mail/outbox/:id/retry", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+    const repo = getMuseMailRepository();
+    const ok = await repo.retryOutboxItem(String(req.params.id || "").trim(), user.teamId);
+    if (!ok) { res.status(404).json({ message: "未找到可重试的失败发件记录" }); return; }
+    res.json({ ok: true });
+  }));
+
+  app.post("/api/muse-mail/sync-now", requireAuth, asyncRoute(async (_req: Request, res: Response) => {
+    const nowMs = Date.now();
+    const prevMs = lastSyncTriggerAt ? Date.parse(lastSyncTriggerAt) : 0;
+    if (syncNowInFlight || (prevMs && nowMs - prevMs < 15_000)) {
+      res.json({ ok: true, triggered: false, message: "同步正在进行中，请 15 秒后再试", syncRunning: syncNowInFlight });
+      return;
+    }
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const scriptCandidates = [
+      path.resolve(here, "../../../scripts/sync-hostinger-to-crm.mjs"),
+      path.resolve(process.cwd(), "../scripts/sync-hostinger-to-crm.mjs"),
+      path.resolve(process.cwd(), "scripts/sync-hostinger-to-crm.mjs")
+    ];
+    const scriptPath = scriptCandidates.find((p) => existsSync(p));
+    lastSyncTriggerAt = new Date().toISOString();
+
+    if (scriptPath && process.env.HOSTINGER_API_TOKEN) {
+      syncNowInFlight = true;
+      const child = spawn(process.execPath, [scriptPath, "--once", "--days", "3"], {
+        env: { ...process.env },
+        stdio: "ignore",
+        windowsHide: true
+      });
+      child.on("close", () => {
+        syncNowInFlight = false;
+        lastSyncHeartbeatAt = new Date().toISOString();
+      });
+      child.on("error", () => {
+        syncNowInFlight = false;
+      });
+      res.json({ ok: true, triggered: true, mode: "server_script", message: "已触发服务器端 15 邮箱即时同步，约 10–20 秒后自动刷新数据" });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      triggered: false,
+      mode: "daemon_poll",
+      message: lastSyncHeartbeatAt
+        ? "同步守护进程在线（每 20 秒轮询发信、每 2 分钟增量拉信），已刷新最新数据"
+        : "已刷新最新数据（提示：如需页面一键触发拉信，请确认 LM-01 上 GoodJobMailSync 常驻服务运行中）"
     });
   }));
 

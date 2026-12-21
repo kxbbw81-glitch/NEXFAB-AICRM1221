@@ -202,8 +202,11 @@ export interface MuseMailRepository {
   insertMessage(message: MuseMailMessage): Promise<void>;
   insertOutbox(item: MuseMailOutboxItem): Promise<void>;
   listPendingOutbox(teamId: string): Promise<MuseMailOutboxItem[]>;
+  listRecentOutbox(teamId: string, limit?: number): Promise<MuseMailOutboxItem[]>;
+  listOutboundMessages(teamId: string, limit?: number): Promise<MuseMailMessage[]>;
   listOutboxByThread(threadId: string): Promise<MuseMailOutboxItem[]>;
   updateOutboxStatus(id: string, status: "sent" | "failed", errorMessage?: string, sentAt?: string): Promise<void>;
+  retryOutboxItem(id: string, teamId: string): Promise<boolean>;
 }
 
 class MysqlMuseMailRepository implements MuseMailRepository {
@@ -424,11 +427,39 @@ class MysqlMuseMailRepository implements MuseMailRepository {
     return stored.map((r) => this.mapOutboxRow(r));
   }
 
+  async listRecentOutbox(teamId: string, limit = 100): Promise<MuseMailOutboxItem[]> {
+    const safeLimit = Math.max(1, Math.min(300, Math.round(limit)));
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      `SELECT * FROM muse_mail_outbox WHERE team_id = ? ORDER BY created_at DESC LIMIT ${safeLimit}`,
+      [teamId]
+    );
+    return stored.map((r) => this.mapOutboxRow(r));
+  }
+
+  async listOutboundMessages(teamId: string, limit = 150): Promise<MuseMailMessage[]> {
+    const safeLimit = Math.max(1, Math.min(300, Math.round(limit)));
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      `SELECT * FROM muse_mail_messages WHERE team_id = ? AND direction IN ('outbound_human','outbound_muse','outbound') ORDER BY sent_at DESC LIMIT ${safeLimit}`,
+      [teamId]
+    );
+    return stored.map(mapMessageRow);
+  }
+
   async updateOutboxStatus(id: string, status: "sent" | "failed", errorMessage = "", sentAt = ""): Promise<void> {
     await this.pool.query(
       "UPDATE muse_mail_outbox SET status = ?, error_message = ?, sent_at = ? WHERE id = ?",
       [status, errorMessage || "", sentAt ? mysqlDate(sentAt) : null, id]
     );
+  }
+
+  async retryOutboxItem(id: string, teamId: string): Promise<boolean> {
+    const [result] = await this.pool.query<any>(
+      "UPDATE muse_mail_outbox SET status = 'pending', error_message = '' WHERE id = ? AND team_id = ? AND status = 'failed'",
+      [id, teamId]
+    );
+    return Number(result?.affectedRows || 0) > 0;
   }
 }
 
@@ -497,6 +528,23 @@ class MemoryMuseMailRepository implements MuseMailRepository {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  async listRecentOutbox(teamId: string, limit = 100): Promise<MuseMailOutboxItem[]> {
+    return [...this.outbox.values()]
+      .filter((i) => i.teamId === teamId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
+  }
+
+  async listOutboundMessages(teamId: string, limit = 150): Promise<MuseMailMessage[]> {
+    const all: MuseMailMessage[] = [];
+    for (const list of this.messages.values()) {
+      for (const m of list) {
+        if (m.teamId === teamId && m.direction !== "inbound") all.push(m);
+      }
+    }
+    return all.sort((a, b) => b.sentAt.localeCompare(a.sentAt)).slice(0, limit);
+  }
+
   async updateOutboxStatus(id: string, status: "sent" | "failed", errorMessage = "", sentAt = ""): Promise<void> {
     const existing = this.outbox.get(id);
     if (!existing) return;
@@ -504,6 +552,15 @@ class MemoryMuseMailRepository implements MuseMailRepository {
     existing.errorMessage = errorMessage || "";
     existing.sentAt = sentAt || "";
     this.outbox.set(id, existing);
+  }
+
+  async retryOutboxItem(id: string, teamId: string): Promise<boolean> {
+    const existing = this.outbox.get(id);
+    if (!existing || existing.teamId !== teamId || existing.status !== "failed") return false;
+    existing.status = "pending";
+    existing.errorMessage = "";
+    this.outbox.set(id, existing);
+    return true;
   }
 }
 
