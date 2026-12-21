@@ -179,7 +179,7 @@ let qqLedgerStatusFilter: "" | QuickQuoteStatus = "";
 let qqRecordTimeline = true;
 let qqEditingRecordId = "";
 let qqTeamRules: QuickQuoteTeamRules = {
-  freeSampleSpools: 3,
+  freeSampleSpools: 5,
   sampleRefundBulkSpools: 500,
   sampleRefundMaxSpools: 10,
   bulkMoqSpools: 100,
@@ -218,7 +218,7 @@ function defaultQuickQuoteState(): QuickQuoteState {
     quoteCode: generateQuoteCode("SAMPLE"),
     sourceSampleCode: "",
     currency: "USD",
-    fxRate: 7,
+    fxRate: 6.65,
     countryCode: us.code,
     destDetail: "",
     customCountries: [],
@@ -309,8 +309,8 @@ function loadQuickQuoteState(): QuickQuoteState {
     if (!raw) return base;
     const parsed = JSON.parse(raw) as Partial<QuickQuoteState>;
     const migratedFx =
-      (parsed.currency || "USD") === "USD" && Number(parsed.fxRate) === 7.22
-        ? 7
+      (parsed.currency || "USD") === "USD" && (Number(parsed.fxRate) === 7.22 || Number(parsed.fxRate) === 7)
+        ? 6.65
         : Number(parsed.fxRate) || base.fxRate;
     return {
       ...base,
@@ -1157,8 +1157,8 @@ function buildQuoteOutput(totals: CartTotals, calc: ModeCalcResult, modeObj: Qui
     optNotesZh.push("• 环保认证：主力 PLA/PETG 通过 SGS 欧盟 RoHS 2.0 全项检测（Pass，英文报告可按需提供）。");
   }
   if (pol.terms) {
-    optNotesEn.push(`• MOQ & Payment: Neutral bulk MOQ ${qqTeamRules.bulkMoqSpools} spools (mixed colors) / OEM ${qqTeamRules.oemMoqSpools} spools; Sample 100% prepaid, Bulk T/T 30% + 70% before shipment (T/T OUR; PayPal +5%; L/C >$20k–$30k; no OA).`);
-    optNotesZh.push(`• MOQ 与付款：公版大货 ${qqTeamRules.bulkMoqSpools} 卷起（混色）/ OEM ${qqTeamRules.oemMoqSpools} 卷起；样品 100% 预付，大货 T/T 30% 定金 + 70% 发货前（T/T 买方担费 OUR；PayPal +5%；无 OA）。`);
+    optNotesEn.push(`• MOQ & Payment: Neutral bulk MOQ ${qqTeamRules.bulkMoqSpools} spools (mixed colors) / OEM ${qqTeamRules.oemMoqSpools} spools; Payment by bank transfer (T/T, OUR; bank details confirmed on Proforma Invoice). Sample 100% prepaid; Bulk 30% deposit + 70% before shipment. If another payment method suits you better, let me know and I will confirm what we can arrange.`);
+    optNotesZh.push(`• MOQ 与付款：公版大货 ${qqTeamRules.bulkMoqSpools} 卷起（混色）/ OEM ${qqTeamRules.oemMoqSpools} 卷起；默认银行转账 T/T（买方担费 OUR，银行信息随形式发票确认）；样品 100% 预付，大货 30% 定金 + 70% 发货前；如需其他付款方式可另行沟通确认。`);
   }
   if (pol.euDirect) {
     optNotesEn.push("• China Factory-Direct: Freshest batches & latest formulations shipped direct from China (no moisture risk from stale warehouse stock).");
@@ -1347,7 +1347,7 @@ Dear ${contactName},
 
 Thank you for your inquiry! Here is your itemized sample quotation:
 
-• Quote No.: ${qqState.quoteCode} | Date: ${today} | Valid 15 days (FX ±1.5%)
+• Quote No.: ${qqState.quoteCode} | Date: ${today} | Valid 7 days (FX ±1.5%)
 • Destination: ${destDisplayEn} | Shipping: ${modeObj.enLabel}
 • Est. Packing: ${totals.totalQty} ${unitWordEn(totals.totalQty)} / ${totals.totalCartons} ${cartonWordEn}${palletPartEn} | ~${chargeKgSample.toFixed(1)} kg | ~${totals.totalCbm.toFixed(3)} CBM${timelineLineEn}
 
@@ -1362,14 +1362,14 @@ ${freightBreakdownInline.en}• ${normalLabelEn}: ${fmtAmt(normalTotalCur)}
 >> Total Payable (${modeObj.enLabel}): ${fmtAmt(totalPayableCur)}
 * Refund: Paid sample product fees are refunded/credited in full once bulk orders reach ${qqTeamRules.sampleRefundBulkSpools} spools (up to ${qqTeamRules.sampleRefundMaxSpools} paid sample spools).${specialtyNoteEn}
 ${bulkRefBlockEn}${optBlockEn}
-* Terms: ${pol.terms ? "Prices exclude import duties unless marked DDP." : "T/T bank charges borne by remitter (OUR); PayPal +5% fee; import duties excluded unless marked DDP."}
+* Terms: ${pol.terms ? "Prices exclude import duties unless marked DDP." : "Payment by bank transfer (T/T, charges borne by remitter OUR; bank details confirmed on Proforma Invoice). If another payment method suits you better, let me know and I will confirm what we can arrange. Import duties excluded unless marked DDP."}
 * Security Notice: Verify any bank detail change by phone/video call — never remit based on email alone.
 
 Best regards,
 ${sigName}${sigEmail ? "\nEmail: " + sigEmail : ""}`;
     } else {
       text = `【3D 打印耗材样品报价单 | ${qqState.quoteCode}】
-客户：${qqState.customer.contact || qqState.customer.company || "未填"}${qqState.customer.email ? ` (${qqState.customer.email})` : ""} | 日期：${today} | 有效期：15 天（汇率 ±1.5%）
+客户：${qqState.customer.contact || qqState.customer.company || "未填"}${qqState.customer.email ? ` (${qqState.customer.email})` : ""} | 日期：${today} | 有效期：7 天（汇率 ±1.5% 复核）
 目的地：${destDisplayZh} | 物流：${modeObj.label}
 包装预估：${totals.totalQty} 卷 / ${totals.totalCartons} 外箱${palletPartZh} | 计费重 ~${chargeKgSample.toFixed(1)} kg | 体积 ~${totals.totalCbm.toFixed(3)} CBM${timelineLineZh}
 
@@ -1449,7 +1449,7 @@ Dear ${contactName},
 
 Thank you for your inquiry! Here is our ${isSample ? "sample" : "bulk"} quotation:
 
-• Quote No.: ${qqState.quoteCode}${qqState.sourceSampleCode ? ` (Ref: ${qqState.sourceSampleCode})` : ""} | Date: ${today} | Valid 15 days (FX ±1.5%)
+• Quote No.: ${qqState.quoteCode}${qqState.sourceSampleCode ? ` (Ref: ${qqState.sourceSampleCode})` : ""} | Date: ${today} | Valid 7 days (FX ±1.5%)
 • Destination: ${destDisplayEn} | Term: ${modeObj.enLabel}
 • Packing: ${totals.totalQty} ${unitWordEn(totals.totalQty)} / ${totals.totalCartons} ${cartonWordEn}${palletPartEn} | G.W. ${totals.totalGrossKg.toFixed(1)} kg | ${totals.totalCbm.toFixed(3)} CBM${timelineLineEn}
 
@@ -1464,7 +1464,7 @@ Best regards,
 ${sigName}${sigEmail ? "\nEmail: " + sigEmail : ""}`;
     } else {
       text = `【${isSample ? "样品" : "大货"}报价单 | ${qqState.quoteCode}${qqState.sourceSampleCode ? ` · 关联样品 ${qqState.sourceSampleCode}` : ""}】
-客户：${qqState.customer.contact || qqState.customer.company || "未填"}${qqState.customer.email ? ` (${qqState.customer.email})` : ""} | 日期：${today} | 有效期：15 天（汇率 ±1.5%）
+客户：${qqState.customer.contact || qqState.customer.company || "未填"}${qqState.customer.email ? ` (${qqState.customer.email})` : ""} | 日期：${today} | 有效期：7 天（汇率 ±1.5% 复核）
 目的地：${destDisplayZh} | 贸易条款：${modeObj.label}
 装箱预估：${totals.totalQty} ${isPelletQuote ? "kg" : "卷"} / ${totals.totalCartons} 外箱${palletPartZh} | 毛重 ${totals.totalGrossKg.toFixed(1)} kg | 体积 ${totals.totalCbm.toFixed(3)} CBM${timelineLineZh}
 
@@ -1605,7 +1605,7 @@ function pushToTradeDocument(docType: "QUOTATION" | "PI") {
   draft.notes =
     qqState.orderType === "SAMPLE"
       ? `Ref Quote: ${qqState.quoteCode}. Paid sample product fees are refundable/creditable once bulk orders reach 500 spools (up to 10 paid sample spools).`
-      : `Ref Quote: ${qqState.quoteCode}. Valid for 15 days. T/T bank charges borne by remitter (OUR).`;
+      : `Ref Quote: ${qqState.quoteCode}. Valid for 7 days (subject to reconfirmation if FX fluctuates > ±1.5%). Payment by bank transfer (T/T, OUR); bank details confirmed on Proforma Invoice. If another payment method suits you better, let me know and I will confirm what we can arrange.`;
 
   state.selectedDocumentId = "__new__";
   activateNavView("documents");

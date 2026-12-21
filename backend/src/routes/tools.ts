@@ -178,7 +178,7 @@ function productCategoriesForUser(user: SessionUser) {
 
 function defaultQuickQuoteRules(): QuickQuoteTeamRules {
   return {
-    freeSampleSpools: 3,
+    freeSampleSpools: 5,
     sampleRefundBulkSpools: 500,
     sampleRefundMaxSpools: 10,
     bulkMoqSpools: 100,
@@ -1092,7 +1092,7 @@ export function registerToolsRoutes(app: Express) {
 
   app.put("/api/tools/quick-quote-rules", requireAuth, asyncRoute(async (req, res) => {
     const schema = z.object({
-      freeSampleSpools: z.number().int().min(0).max(50).default(3),
+      freeSampleSpools: z.number().int().min(0).max(50).default(5),
       sampleRefundBulkSpools: z.number().int().min(10).max(100000).default(500),
       sampleRefundMaxSpools: z.number().int().min(0).max(500).default(10),
       bulkMoqSpools: z.number().int().min(1).max(100000).default(100),
@@ -1148,7 +1148,7 @@ export function registerToolsRoutes(app: Express) {
       destDetail: z.string().max(200).default(""),
       modeId: z.string().max(24).default("FOB"),
       currency: z.string().max(12).default("USD"),
-      fxRate: z.number().min(0.0001).max(100000).default(7),
+      fxRate: z.number().min(0.0001).max(100000).default(6.65),
       marginPct: z.number().min(-50).max(90).default(25),
       discountPct: z.number().min(0).max(90).default(0),
       useRebate: z.boolean().default(true),
