@@ -195,16 +195,19 @@ export function renderTopbarStats() {
 
 export async function loadProductConfig() {
   const versionNode = qs<HTMLElement>("#loginProductVersion");
+  const unifiedTitle = "nexfab CRM · 外贸客户与报价协同系统";
+  document.title = unifiedTitle;
   try {
     const response = await fetch("/product-config.json", { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const config = await response.json() as { productName?: string; version?: string };
-    const productName = String(config.productName || "GoodJob CRM").trim();
+    const productName = String(config.productName || "nexfab CRM").trim();
     const version = String(config.version || "").trim();
     if (versionNode) versionNode.textContent = version ? `${productName} · 版本 ${version}` : productName;
-    if (version) document.title = `${productName} ${version} · 外贸客户管理系统`;
+    document.title = unifiedTitle;
   } catch {
-    if (versionNode) versionNode.textContent = "GoodJob CRM";
+    if (versionNode) versionNode.textContent = "nexfab CRM";
+    document.title = unifiedTitle;
   }
 }
 

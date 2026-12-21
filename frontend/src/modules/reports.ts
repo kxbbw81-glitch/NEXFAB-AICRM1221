@@ -26,7 +26,7 @@ function renderExecutiveReport(report: ExecutiveReport) {
     if (node) node.innerHTML = value;
   };
   setText("#reportPeriod", `${report.title} · ${report.period.label}`);
-  setText("#reportGeneratedAt", `GoodJob CRM · 生成于 ${generatedText}`);
+  setText("#reportGeneratedAt", `nexfab CRM · 生成于 ${generatedText}`);
   setText("#reportHeadline", report.headline);
   setText("#reportHeroNote", state.reportNote || report.note);
   setText("#reportScope", `范围：${report.scope.label}`);
