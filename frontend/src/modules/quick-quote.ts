@@ -1611,12 +1611,26 @@ async function pushToTradeDocument(docType: "QUOTATION" | "PI") {
   draft.customerId = crmCustomer?.id || "";
   draft.number = docType === "QUOTATION" ? qqState.quoteCode : `PI-${todayCompact()}-${qqState.quoteCode.slice(-3)}`;
   draft.title = `${docType === "QUOTATION" ? "报价单" : "形式发票 PI"} · ${qqState.customer.company || qqState.customer.contact || country.code}`;
+  if (!draft.seller?.trim()) {
+    draft.seller = "NexFab 3D Technology Co., Ltd.";
+  }
+  if (!draft.sellerEmail?.trim()) {
+    draft.sellerEmail = state.user?.email || "sales@nexfab3d.com";
+  }
+  if (!draft.sellerWebsite?.trim()) {
+    draft.sellerWebsite = "https://www.nexfab3d.com";
+  }
   draft.buyer = qqState.customer.company || crmCustomer?.billingName || crmCustomer?.company || qqState.customer.contact || "Valued Customer";
   draft.buyerAddress = crmCustomer?.billingAddress || qqState.destDetail || country.name;
   draft.buyerContact = [qqState.customer.contact, qqState.customer.email, qqState.customer.phone].filter(Boolean).join(" / ") || crmCustomer?.documentContact || "";
   draft.currency = qqState.currency === "CNY" ? "CNY" : qqState.currency;
   draft.incoterm = modeObj.incoterm;
-  draft.shippingMethod = modeObj.shippingMethod;
+  draft.shippingMethod =
+    qqState.modeId === "DDP_AIR"
+      ? "Air freight"
+      : qqState.modeId === "EXPRESS"
+        ? "Express"
+        : "Sea freight";
   draft.portLoading = draft.portLoading || "Shenzhen / Guangzhou, China";
   draft.portDischarge = qqState.destDetail || crmCustomer?.defaultPortDischarge || country.port;
   draft.paymentTerm =
@@ -1638,13 +1652,14 @@ async function pushToTradeDocument(docType: "QUOTATION" | "PI") {
       unitCur = r2((lineBase + extraTotalRmb * blendedShare) / item.qty / fx);
     }
     const enMeta = getEnMetaForItem(item);
+    const enName = getEnNameForItem(item);
     return {
       id: `qq_doc_${Date.now()}_${idx}`,
       lineType: "product",
       productId: item.productId,
       sku: item.sku || "",
-      product: item.name,
-      productEnglish: getEnNameForItem(item),
+      product: enName || item.name,
+      productEnglish: enName || item.name,
       model: enMeta || item.specLabel,
       hsCode: item.hsCode || "3916.90.90",
       quantity: item.qty,
@@ -1662,7 +1677,7 @@ async function pushToTradeDocument(docType: "QUOTATION" | "PI") {
       items.push({
         id: `qq_doc_freight_${Date.now()}`,
         lineType: "shipping_cost",
-        product: `${modeObj.label} 运费与清关费`,
+        product: `${modeObj.enLabel} Freight & Handling`,
         productEnglish: `${modeObj.enLabel} Freight & Handling`,
         model: qqState.destDetail || country.port,
         hsCode: "",
@@ -2407,15 +2422,27 @@ export function prefillQuickQuoteFromMail(payload: {
   qqState.customer.phone = String(matchedCustomer?.phone || matchedLead?.phone || "").trim();
 
   const rawCountry = String(payload.country || matchedCustomer?.country || matchedLead?.country || "").trim().toLowerCase();
-  if (rawCountry) {
-    const foundCountry = QQ_COUNTRIES.find(
+  const findCountryByQuery = (q: string) =>
+    QQ_COUNTRIES.find(
       (c) =>
-        c.code.toLowerCase() === rawCountry ||
-        c.name.toLowerCase().includes(rawCountry) ||
-        (c.port || "").toLowerCase().includes(rawCountry)
+        c.code.toLowerCase() === q ||
+        c.name.toLowerCase().includes(q) ||
+        (c.port || "").toLowerCase().includes(q)
     );
-    if (foundCountry) qqState.countryCode = foundCountry.code;
+  let foundCountry = rawCountry ? findCountryByQuery(rawCountry) : undefined;
+  if (!foundCountry && emailLower.includes("@")) {
+    const domain = emailLower.split("@")[1] || "";
+    const tld = domain.split(".").pop() || "";
+    const tldToCode: Record<string, string> = {
+      uk: "GB", de: "DE", fr: "FR", it: "IT", es: "ES", nl: "NL", pl: "PL",
+      au: "AU", jp: "JP", ca: "CA", mx: "MX", br: "BR", in: "IN", ae: "AE",
+      sa: "SA", kr: "KR", sg: "SG", my: "MY", th: "TH", vn: "VN", se: "SE",
+      fi: "DE", si: "DE", lt: "DE", rs: "DE", hu: "DE", at: "DE", cz: "DE", eu: "DE"
+    };
+    const mapped = tldToCode[tld];
+    if (mapped) foundCountry = findCountryByQuery(mapped.toLowerCase()) || findCountryByQuery("de");
   }
+  if (foundCountry) qqState.countryCode = foundCountry.code;
 
   activateNavView("quick-quote");
   renderQuickQuote();
