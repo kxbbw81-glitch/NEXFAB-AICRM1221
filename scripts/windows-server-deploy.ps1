@@ -126,8 +126,10 @@ try {
   }
 
   # 5. Start services and run health check
-  Write-Log "Step 5/5: Starting GoodJobWhatsApp, GoodJobCRM and ensuring GoodJobFrpc is online..."
-  Start-Service -Name "GoodJobWhatsApp"
+  Write-Log "Step 5/5: Re-enabling & starting GoodJobWhatsApp, GoodJobCRM and ensuring GoodJobFrpc is online..."
+  Set-Service -Name "GoodJobWhatsApp" -StartupType Automatic -ErrorAction SilentlyContinue
+  Set-Service -Name "GoodJobCRM" -StartupType Automatic -ErrorAction SilentlyContinue
+  Start-Service -Name "GoodJobWhatsApp" -ErrorAction SilentlyContinue
   Start-Service -Name "GoodJobCRM"
   $frpcSvc = Get-Service -Name "GoodJobFrpc" -ErrorAction SilentlyContinue
   if ($null -ne $frpcSvc -and $frpcSvc.Status -ne "Running") {
