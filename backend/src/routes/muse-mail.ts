@@ -596,9 +596,7 @@ export function registerMuseMailRoutes(app: Express) {
     }
     lastSyncHeartbeatAt = new Date().toISOString();
     const repo = getMuseMailRepository();
-    const store = getStore();
-    const teamId = auth.config.defaultTeamId || store.users[0]?.teamId || "team_export";
-    const items = await repo.listPendingOutbox(teamId);
+    const items = await repo.listPendingOutbox("all");
     res.json({ ok: true, items });
   }));
 
@@ -609,7 +607,8 @@ export function registerMuseMailRoutes(app: Express) {
       return;
     }
     const id = String(req.params.id || "").trim();
-    const status = String(req.body?.status || "").trim() === "sent" ? "sent" : "failed";
+    const rawStatus = String(req.body?.status || "").trim().toLowerCase();
+    const status = rawStatus === "sent" || (!rawStatus && req.body?.ok === true) ? "sent" : "failed";
     const errorMessage = String(req.body?.errorMessage || req.body?.error || "").trim();
     const sentAt = status === "sent" ? (String(req.body?.sentAt || "").trim() || new Date().toISOString()) : "";
     const repo = getMuseMailRepository();
@@ -711,15 +710,20 @@ export function registerMuseMailRoutes(app: Express) {
 
     const repo = getMuseMailRepository();
     const now = new Date().toISOString();
-    const existingThread = await repo.findThreadByCustomerEmail(user.teamId, toEmail, mailbox);
+    const cfg = await getOrInitMuseConfig();
+    const effectiveTeamId =
+      user.teamId && user.teamId !== "all"
+        ? user.teamId
+        : cfg.defaultTeamId || store.users.find((u) => u.teamId && u.teamId !== "all")?.teamId || "team_export";
+    const existingThread = await repo.findThreadByCustomerEmail(effectiveTeamId, toEmail, mailbox);
     const matchedCustomer = existingThread
       ? undefined
       : store.customers.find(
-          (c) => c.teamId === user.teamId && (c.email || "").trim().toLowerCase() === toEmail
+          (c) => (user.teamId === "all" || c.teamId === effectiveTeamId) && (c.email || "").trim().toLowerCase() === toEmail
         );
     const thread: MuseMailThread = existingThread || {
       id: `mthr_${randomUUID().slice(0, 12)}`,
-      teamId: user.teamId,
+      teamId: effectiveTeamId,
       mailbox,
       customerEmail: toEmail,
       customerDomain: toEmail.split("@")[1] || "",
@@ -755,7 +759,7 @@ export function registerMuseMailRoutes(app: Express) {
     await repo.insertOutbox({
       id: outboxId,
       threadId: thread.id,
-      teamId: user.teamId,
+      teamId: thread.teamId,
       mailbox,
       toEmail,
       ccEmails: [],
@@ -773,7 +777,7 @@ export function registerMuseMailRoutes(app: Express) {
     await repo.insertMessage({
       id: `mmsg_${randomUUID().slice(0, 12)}`,
       threadId: thread.id,
-      teamId: user.teamId,
+      teamId: thread.teamId,
       mailbox,
       externalMessageId: `crm-outbox:${outboxId}`,
       externalThreadId: "",

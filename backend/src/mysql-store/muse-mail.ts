@@ -213,11 +213,17 @@ class MysqlMuseMailRepository implements MuseMailRepository {
   constructor(private readonly pool: mysql.Pool) {}
 
   async listThreads(teamId: string): Promise<MuseMailThread[]> {
-    const stored = await queryRows<Record<string, any>>(
-      this.pool,
-      "SELECT * FROM muse_mail_threads WHERE team_id = ? ORDER BY last_message_at DESC LIMIT 500",
-      [teamId]
-    );
+    const isAll = !teamId || teamId === "all";
+    const stored = isAll
+      ? await queryRows<Record<string, any>>(
+          this.pool,
+          "SELECT * FROM muse_mail_threads ORDER BY last_message_at DESC LIMIT 500"
+        )
+      : await queryRows<Record<string, any>>(
+          this.pool,
+          "SELECT * FROM muse_mail_threads WHERE team_id = ? ORDER BY last_message_at DESC LIMIT 500",
+          [teamId]
+        );
     return stored.map(mapThreadRow);
   }
 
@@ -233,19 +239,32 @@ class MysqlMuseMailRepository implements MuseMailRepository {
   async findThreadByCustomerEmail(teamId: string, customerEmail: string, mailbox?: string): Promise<MuseMailThread | null> {
     const normalizedEmail = customerEmail.trim().toLowerCase();
     const normalizedMailbox = String(mailbox || "").trim().toLowerCase();
+    const isAll = !teamId || teamId === "all";
     if (normalizedMailbox) {
-      const exact = await queryRows<Record<string, any>>(
-        this.pool,
-        "SELECT * FROM muse_mail_threads WHERE team_id = ? AND LOWER(customer_email) = ? AND LOWER(mailbox) = ? ORDER BY last_message_at DESC LIMIT 1",
-        [teamId, normalizedEmail, normalizedMailbox]
-      );
+      const exact = isAll
+        ? await queryRows<Record<string, any>>(
+            this.pool,
+            "SELECT * FROM muse_mail_threads WHERE LOWER(customer_email) = ? AND LOWER(mailbox) = ? ORDER BY last_message_at DESC LIMIT 1",
+            [normalizedEmail, normalizedMailbox]
+          )
+        : await queryRows<Record<string, any>>(
+            this.pool,
+            "SELECT * FROM muse_mail_threads WHERE team_id = ? AND LOWER(customer_email) = ? AND LOWER(mailbox) = ? ORDER BY last_message_at DESC LIMIT 1",
+            [teamId, normalizedEmail, normalizedMailbox]
+          );
       if (exact.length) return mapThreadRow(exact[0]);
     }
-    const stored = await queryRows<Record<string, any>>(
-      this.pool,
-      "SELECT * FROM muse_mail_threads WHERE team_id = ? AND LOWER(customer_email) = ? ORDER BY last_message_at DESC LIMIT 1",
-      [teamId, normalizedEmail]
-    );
+    const stored = isAll
+      ? await queryRows<Record<string, any>>(
+          this.pool,
+          "SELECT * FROM muse_mail_threads WHERE LOWER(customer_email) = ? ORDER BY last_message_at DESC LIMIT 1",
+          [normalizedEmail]
+        )
+      : await queryRows<Record<string, any>>(
+          this.pool,
+          "SELECT * FROM muse_mail_threads WHERE team_id = ? AND LOWER(customer_email) = ? ORDER BY last_message_at DESC LIMIT 1",
+          [teamId, normalizedEmail]
+        );
     return stored.length ? mapThreadRow(stored[0]) : null;
   }
 
@@ -410,11 +429,17 @@ class MysqlMuseMailRepository implements MuseMailRepository {
   }
 
   async listPendingOutbox(teamId: string): Promise<MuseMailOutboxItem[]> {
-    const stored = await queryRows<Record<string, any>>(
-      this.pool,
-      "SELECT * FROM muse_mail_outbox WHERE team_id = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 50",
-      [teamId]
-    );
+    const isAll = !teamId || teamId === "all";
+    const stored = isAll
+      ? await queryRows<Record<string, any>>(
+          this.pool,
+          "SELECT * FROM muse_mail_outbox WHERE status = 'pending' ORDER BY created_at ASC LIMIT 50"
+        )
+      : await queryRows<Record<string, any>>(
+          this.pool,
+          "SELECT * FROM muse_mail_outbox WHERE team_id = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 50",
+          [teamId]
+        );
     return stored.map((r) => this.mapOutboxRow(r));
   }
 
@@ -429,21 +454,33 @@ class MysqlMuseMailRepository implements MuseMailRepository {
 
   async listRecentOutbox(teamId: string, limit = 100): Promise<MuseMailOutboxItem[]> {
     const safeLimit = Math.max(1, Math.min(300, Math.round(limit)));
-    const stored = await queryRows<Record<string, any>>(
-      this.pool,
-      `SELECT * FROM muse_mail_outbox WHERE team_id = ? ORDER BY created_at DESC LIMIT ${safeLimit}`,
-      [teamId]
-    );
+    const isAll = !teamId || teamId === "all";
+    const stored = isAll
+      ? await queryRows<Record<string, any>>(
+          this.pool,
+          `SELECT * FROM muse_mail_outbox ORDER BY created_at DESC LIMIT ${safeLimit}`
+        )
+      : await queryRows<Record<string, any>>(
+          this.pool,
+          `SELECT * FROM muse_mail_outbox WHERE team_id = ? ORDER BY created_at DESC LIMIT ${safeLimit}`,
+          [teamId]
+        );
     return stored.map((r) => this.mapOutboxRow(r));
   }
 
   async listOutboundMessages(teamId: string, limit = 150): Promise<MuseMailMessage[]> {
     const safeLimit = Math.max(1, Math.min(300, Math.round(limit)));
-    const stored = await queryRows<Record<string, any>>(
-      this.pool,
-      `SELECT * FROM muse_mail_messages WHERE team_id = ? AND direction IN ('outbound_human','outbound_muse','outbound') ORDER BY sent_at DESC LIMIT ${safeLimit}`,
-      [teamId]
-    );
+    const isAll = !teamId || teamId === "all";
+    const stored = isAll
+      ? await queryRows<Record<string, any>>(
+          this.pool,
+          `SELECT * FROM muse_mail_messages WHERE direction IN ('outbound_human','outbound_muse','outbound') ORDER BY sent_at DESC LIMIT ${safeLimit}`
+        )
+      : await queryRows<Record<string, any>>(
+          this.pool,
+          `SELECT * FROM muse_mail_messages WHERE team_id = ? AND direction IN ('outbound_human','outbound_muse','outbound') ORDER BY sent_at DESC LIMIT ${safeLimit}`,
+          [teamId]
+        );
     return stored.map(mapMessageRow);
   }
 
@@ -455,10 +492,16 @@ class MysqlMuseMailRepository implements MuseMailRepository {
   }
 
   async retryOutboxItem(id: string, teamId: string): Promise<boolean> {
-    const [result] = await this.pool.query<any>(
-      "UPDATE muse_mail_outbox SET status = 'pending', error_message = '' WHERE id = ? AND team_id = ? AND status = 'failed'",
-      [id, teamId]
-    );
+    const isAll = !teamId || teamId === "all";
+    const [result] = isAll
+      ? await this.pool.query<any>(
+          "UPDATE muse_mail_outbox SET status = 'pending', error_message = '' WHERE id = ? AND status = 'failed'",
+          [id]
+        )
+      : await this.pool.query<any>(
+          "UPDATE muse_mail_outbox SET status = 'pending', error_message = '' WHERE id = ? AND team_id = ? AND status = 'failed'",
+          [id, teamId]
+        );
     return Number(result?.affectedRows || 0) > 0;
   }
 }
@@ -469,8 +512,9 @@ class MemoryMuseMailRepository implements MuseMailRepository {
   private outbox = new Map<string, MuseMailOutboxItem>();
 
   async listThreads(teamId: string): Promise<MuseMailThread[]> {
+    const isAll = !teamId || teamId === "all";
     return [...this.threads.values()]
-      .filter((t) => t.teamId === teamId)
+      .filter((t) => isAll || t.teamId === teamId)
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
   }
 
@@ -481,7 +525,8 @@ class MemoryMuseMailRepository implements MuseMailRepository {
   async findThreadByCustomerEmail(teamId: string, customerEmail: string, mailbox?: string): Promise<MuseMailThread | null> {
     const email = customerEmail.trim().toLowerCase();
     const box = String(mailbox || "").trim().toLowerCase();
-    const all = [...this.threads.values()].filter((t) => t.teamId === teamId && t.customerEmail.toLowerCase() === email);
+    const isAll = !teamId || teamId === "all";
+    const all = [...this.threads.values()].filter((t) => (isAll || t.teamId === teamId) && t.customerEmail.toLowerCase() === email);
     if (box) {
       const exact = all.find((t) => t.mailbox.toLowerCase() === box);
       if (exact) return exact;
@@ -517,8 +562,9 @@ class MemoryMuseMailRepository implements MuseMailRepository {
   }
 
   async listPendingOutbox(teamId: string): Promise<MuseMailOutboxItem[]> {
+    const isAll = !teamId || teamId === "all";
     return [...this.outbox.values()]
-      .filter((i) => i.teamId === teamId && i.status === "pending")
+      .filter((i) => (isAll || i.teamId === teamId) && i.status === "pending")
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
@@ -529,17 +575,19 @@ class MemoryMuseMailRepository implements MuseMailRepository {
   }
 
   async listRecentOutbox(teamId: string, limit = 100): Promise<MuseMailOutboxItem[]> {
+    const isAll = !teamId || teamId === "all";
     return [...this.outbox.values()]
-      .filter((i) => i.teamId === teamId)
+      .filter((i) => isAll || i.teamId === teamId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
   }
 
   async listOutboundMessages(teamId: string, limit = 150): Promise<MuseMailMessage[]> {
+    const isAll = !teamId || teamId === "all";
     const all: MuseMailMessage[] = [];
     for (const list of this.messages.values()) {
       for (const m of list) {
-        if (m.teamId === teamId && m.direction !== "inbound") all.push(m);
+        if ((isAll || m.teamId === teamId) && m.direction !== "inbound") all.push(m);
       }
     }
     return all.sort((a, b) => b.sentAt.localeCompare(a.sentAt)).slice(0, limit);
@@ -555,8 +603,9 @@ class MemoryMuseMailRepository implements MuseMailRepository {
   }
 
   async retryOutboxItem(id: string, teamId: string): Promise<boolean> {
+    const isAll = !teamId || teamId === "all";
     const existing = this.outbox.get(id);
-    if (!existing || existing.teamId !== teamId || existing.status !== "failed") return false;
+    if (!existing || (!isAll && existing.teamId !== teamId) || existing.status !== "failed") return false;
     existing.status = "pending";
     existing.errorMessage = "";
     this.outbox.set(id, existing);
