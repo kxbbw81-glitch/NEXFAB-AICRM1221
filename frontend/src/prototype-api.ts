@@ -164,6 +164,7 @@ import { renderQuickQuote } from "./modules/quick-quote";
 // === CUSTOM START: muse-mail ===
 import { renderMuseMail } from "./modules/muse-mail";
 import { renderMorningBrief } from "./modules/morning-brief";
+import { bindLoginFiveRoleChips, renderFollowupChecklist, renderNexfabWorkbenchBanner } from "./modules/nexfab-workbench";
 import { renderSamples } from "./modules/samples";
 import { renderRepurchase } from "./modules/repurchase";
 import { renderQuoteGovernance } from "./modules/quote-governance";
@@ -4691,7 +4692,10 @@ export function activateNavView(view: string, after?: () => void) {
     bindLeadAdsEvents();
     void loadLeadAdsData();
   }
-  if (view === "dashboard") requestDashboardRefresh();
+  if (view === "dashboard") {
+    requestDashboardRefresh();
+    void renderNexfabWorkbenchBanner();
+  }
   if (view === "file-center") void loadFileCenter();
   if (view === "todo") {
     if (state.summary) renderTodoInsights(state.summary);
@@ -4796,6 +4800,9 @@ export function activateNavView(view: string, after?: () => void) {
   if (view === "morning-brief") {
     void renderMorningBrief();
   }
+  if (view === "followup-checklist") {
+    void renderFollowupChecklist();
+  }
   if (view === "samples") {
     void renderSamples();
   }
@@ -4862,6 +4869,9 @@ void loadProductConfig();
 // 避免登录页停留在 :root 内置配色、登录后才跳变。
 applyTheme(getInitialTheme());
 installEvents();
+// === CUSTOM START: nexfab-workbench ===
+bindLoginFiveRoleChips();
+// === CUSTOM END: nexfab-workbench ===
 // 登录页官方 WhatsApp 入口：独立窗口打开官方站点，不做内嵌/代理。
 initOfficialWhatsAppEntry();
 renderTopbarForView(qs<HTMLElement>(".view.active")?.id || "dashboard");
@@ -4883,5 +4893,10 @@ void restoreSession()
       void warmUpGgWaConnection();
       // 从官方 WhatsApp 等同标签跳出去过：回到原视图，不让人重新找位置。
       restoreViewAfterExternalJump();
+      // === CUSTOM START: nexfab-workbench ===
+      if ((qs<HTMLElement>(".view.active")?.id || "dashboard") === "dashboard") {
+        void renderNexfabWorkbenchBanner();
+      }
+      // === CUSTOM END: nexfab-workbench ===
     }
   });

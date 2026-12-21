@@ -28,6 +28,9 @@ import {
 } from "./shared";
 import { loadIdentityConflicts, loadProspectFeedback, loadProspectSchedules, renderLeadFinderJobs, scheduleWebsiteProbeRefresh } from "./lead-finder";
 import { cliWaitPanelHtml, startCliWaitTicker } from "./ai-engine-settings";
+// === CUSTOM START: nexfab-workbench ===
+import { renderNexfabWorkbenchBanner } from "./nexfab-workbench";
+// === CUSTOM END: nexfab-workbench ===
 import { renderAccounts } from "./access-control";
 import { loadIamCapabilities, refreshPlatformOperations } from "./platform-approvals";
 import { renderAiConfig, renderOcr } from "./tools";
@@ -374,6 +377,11 @@ export function refreshVisibleDashboard() {
 }
 
 export function renderDashboard(summary: DashboardSummary, todos: Todo[], customers: Customer[], fromCache = false) {
+  // === CUSTOM START: nexfab-workbench ===
+  if (!fromCache || !qs("#nexfabWorkbenchFusion")?.childElementCount) {
+    void renderNexfabWorkbenchBanner();
+  }
+  // === CUSTOM END: nexfab-workbench ===
   const businessScopes = state.iamCapabilities?.permissions["workspace.dashboard.read"] || [];
   const roleBusinessScope = businessScopes.includes("tenant") ? "全公司业务"
     : businessScopes.includes("org_subtree") || businessScopes.includes("org_unit") ? "组织业务" : "本人业务";

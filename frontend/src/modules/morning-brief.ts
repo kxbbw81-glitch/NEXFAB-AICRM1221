@@ -82,8 +82,8 @@ export async function renderMorningBrief(): Promise<void> {
       <div class="p0-wrap">
         <div class="p0-topbar">
           <div>
-            <h1>晨会视图 & 经营简报 · ${dateLabel}</h1>
-            <p class="p0-sub">视角：${data.scope === "team" ? "团队全局（主管/管理员）" : "个人业务"} · 会前 10 分钟扫完优先级结论、高风险金额、待协同与今日动作</p>
+            <h1>经营简报 · ${dateLabel}</h1>
+            <p class="p0-sub">视角：${data.scope === "team" ? "全局经营（超管/管理层/销售经理/财务）" : "个人业务（销售专员）"} · 核心经营 KPI、销售管道、团队业绩与风险预警（晨会指挥带已合并至工作台）</p>
           </div>
           <div class="p0-actions">
             <button type="button" class="btn secondary" data-jump="samples">样品管理</button>
