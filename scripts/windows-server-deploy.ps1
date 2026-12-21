@@ -174,7 +174,16 @@ try {
     }
   }
 
-  Write-Log "Health check passed! Cleaning up older rollback snapshots (keeping latest 2)..."
+  $releaseVersion = "unknown"
+  $verFile = Join-Path $SourceDir "VERSION"
+  if (Test-Path $verFile) {
+    $releaseVersion = (Get-Content -Path $verFile -Raw).Trim()
+  }
+  $serverVerFile = Join-Path $ServerRoot "CURRENT_VERSION.txt"
+  $verInfo = "version=v$releaseVersion`r`ndeployedAt=$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`r`n"
+  [System.IO.File]::WriteAllText($serverVerFile, $verInfo, (New-Object System.Text.UTF8Encoding($false)))
+
+  Write-Log "Health check passed! Deployed nexfab CRM v$releaseVersion. Cleaning up older rollback snapshots (keeping latest 2)..."
   Get-ChildItem -Path $ServerRoot -Directory -Filter "app.prev.*" |
     Sort-Object LastWriteTime -Descending |
     Select-Object -Skip 2 |
