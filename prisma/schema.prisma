@@ -62,7 +62,7 @@ model PermissionTemplate {
   name            String   @unique
   code            String   @unique
   description     String   @default("")
-  permissionsJson String   @default("{}") @db.Text // { resource: [actions] }
+  permissionsJson String   @default(dbgenerated("('{}')")) @db.Text // { resource: [actions] }
   isBuiltin       Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -88,7 +88,7 @@ model AiProviderConfig {
   provider        String           @default("openai-compatible") // openai-compatible / anthropic / gemini
   baseUrl         String           @default("")
   model           String           @default("")
-  apiKeyEncrypted String           @default("") @db.Text // AES-256-GCM: base64(iv):base64(ct):base64(tag)
+  apiKeyEncrypted String           @default(dbgenerated("('')")) @db.Text // AES-256-GCM: base64(iv):base64(ct):base64(tag)
   temperature     Float            @default(0.4)
   enabled         Boolean          @default(true)
   isDefault       Boolean          @default(false)
@@ -159,8 +159,8 @@ model AgentSkill {
   icon       String             @default("⚡")
   src        String             @default("custom") // builtin / custom
   on         Boolean            @default(true)
-  desc       String             @default("") @db.Text
-  params     String             @default("{}") @db.Text // JSON 字符串
+  desc       String             @default(dbgenerated("('')")) @db.Text
+  params     String             @default(dbgenerated("('{}')")) @db.Text // JSON 字符串
   sortOrder  Int                @default(0)
   createdAt  DateTime           @default(now())
   updatedAt  DateTime           @updatedAt
@@ -179,7 +179,7 @@ model Customer {
   customerLevel String    @default("C") // A/B/C/D
   source        String    @default("manual") // exhibition/b2b/social_media/referral/manual
   status        String    @default("active") // active/inactive/lost
-  tags          String    @default("[]") @db.Text // JSON array
+  tags          String    @default(dbgenerated("('[]')")) @db.Text // JSON array
   notes         String?   @db.Text
   aiScore       Float     @default(0)
   aiProfile     String?   @db.LongText // JSON
@@ -259,7 +259,7 @@ model Product {
   description    String?  @db.LongText
   descriptionEn  String?  @db.Text
   imageUrl       String?  @db.Text
-  keywords       String   @default("[]") @db.Text // JSON array
+  keywords       String   @default(dbgenerated("('[]')")) @db.Text // JSON array
   categoryId    String?
   specs         Json?
   packing       Json?
@@ -438,7 +438,7 @@ model QuoteVersion {
   id          String    @id @default(cuid())
   quotationId String
   version     Int
-  itemsJson   String    @default("[]") @db.LongText // 明细快照 JSON
+  itemsJson   String    @default(dbgenerated("('[]')")) @db.LongText // 明细快照 JSON
   notes       String?   @db.Text
   totalAmount Float     @default(0)
   totalCost   Float     @default(0)
@@ -494,7 +494,7 @@ model OrderItem {
   unitCost     Float   @default(0)
   amount       Float   @default(0)
   cost         Float   @default(0)
-  snapshotJson String  @default("{}") @db.LongText
+  snapshotJson String  @default(dbgenerated("('{}')")) @db.LongText
   order        Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId])
@@ -596,8 +596,8 @@ model SocialPost {
   publishedAt DateTime?
   customerId  String?
   productId   String?
-  mediaUrls   String    @default("[]") @db.Text // JSON array
-  tags        String    @default("[]") @db.Text // JSON array
+  mediaUrls   String    @default(dbgenerated("('[]')")) @db.Text // JSON array
+  tags        String    @default(dbgenerated("('[]')")) @db.Text // JSON array
   likes       Int       @default(0)
   comments    Int       @default(0)
   shares      Int       @default(0)
@@ -634,7 +634,7 @@ model SystemMirror {
   lastKnownVersion   String    @default("") // 上次检查返回的最新版本
   lastManifestSha256 String    @default("") // manifest.json SHA256
   lastSignatureValid Boolean? // 签名校验结果（null=未校验）
-  lastChangelog      String    @default("") @db.LongText // 上次 changelog
+  lastChangelog      String    @default(dbgenerated("('')")) @db.LongText // 上次 changelog
   lastBackupFile     String    @default("") // 更新前自动备份文件名
   lastBackupAt       DateTime?
   updatedAt          DateTime  @updatedAt
@@ -656,9 +656,9 @@ model MaintenanceLog {
   fileName        String    @default("")
   fileSize        Int       @default(0)
   fileSha256      String    @default("")
-  errorMessage    String    @default("") @db.Text
-  tableStatsJson  String    @default("{}") @db.LongText // { table: { rows, ok } }
-  eventsJson      String    @default("[]") @db.LongText // DatabaseMaintenanceEvent[]
+  errorMessage    String    @default(dbgenerated("('')")) @db.Text
+  tableStatsJson  String    @default(dbgenerated("('{}')")) @db.LongText // { table: { rows, ok } }
+  eventsJson      String    @default(dbgenerated("('[]')")) @db.LongText // DatabaseMaintenanceEvent[]
   actorId         String?
   actor           User?     @relation("MaintenanceActor", fields: [actorId], references: [id])
   createdAt       DateTime  @default(now())
@@ -682,13 +682,13 @@ model Supplier {
   email           String   @default("")
   wechat          String   @default("")
   website         String   @default("")
-  address         String   @default("") @db.Text
+  address         String   @default(dbgenerated("('')")) @db.Text
   paymentTerm     String   @default("")
   leadTimeDays    Int      @default(0)
   grade           String   @default("B") // A/B/C/D
   status          String   @default("active") // active/evaluating/paused
   source          String   @default("manual")
-  remark          String   @default("") @db.Text
+  remark          String   @default(dbgenerated("('')")) @db.Text
   ownerId         String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -713,9 +713,9 @@ model MuseMailThread {
   takeoverStatus  String            @default("ai_active") // ai_active / human_takeover / paused / closed
   takeoverBy      String            @default("")
   takeoverAt      DateTime?
-  takeoverReason  String            @default("") @db.Text
+  takeoverReason  String            @default(dbgenerated("('')")) @db.Text
   subjectLatest   String            @default("") @db.VarChar(300)
-  snippetLatest   String            @default("") @db.Text
+  snippetLatest   String            @default(dbgenerated("('')")) @db.Text
   lastDirection   String            @default("inbound") // inbound / outbound_muse / outbound_human / draft_muse
   lastMessageAt   DateTime          @default(now())
   messageCount    Int               @default(0)
@@ -810,7 +810,7 @@ model TradeDocument {
   totalGrossKg  Float    @default(0)
   totalNetKg    Float    @default(0)
   totalCbm      Float    @default(0)
-  itemsJson     String   @default("[]") @db.LongText
+  itemsJson     String   @default(dbgenerated("('[]')")) @db.LongText
   notes         String?  @db.Text
   createdById   String?
   createdAt     DateTime @default(now())
@@ -845,7 +845,7 @@ model Shipment {
   totalCbm       Float     @default(0)
   freightCost    Float     @default(0)
   currency       String    @default("USD")
-  eventsJson     String    @default("[]") @db.LongText
+  eventsJson     String    @default(dbgenerated("('[]')")) @db.LongText
   notes          String?   @db.Text
   createdById    String?
   createdAt      DateTime  @default(now())
@@ -871,8 +871,8 @@ model Peer {
   wechat       String   @default("")
   website      String   @default("")
   priceRange   String   @default("")
-  strengths    String   @default("") @db.Text
-  remark       String   @default("") @db.Text
+  strengths    String   @default(dbgenerated("('')")) @db.Text
+  remark       String   @default(dbgenerated("('')")) @db.Text
   ownerId      String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -890,9 +890,9 @@ model ProspectLead {
   domain              String   @default("")
   country             String   @default("")
   industry            String   @default("3D Printing")
-  emailsJson          String   @default("[]") @db.Text
-  phonesJson          String   @default("[]") @db.Text
-  socialsJson         String   @default("[]") @db.Text
+  emailsJson          String   @default(dbgenerated("('[]')")) @db.Text
+  phonesJson          String   @default(dbgenerated("('[]')")) @db.Text
+  socialsJson         String   @default(dbgenerated("('[]')")) @db.Text
   source              String   @default("website_probe") // website_probe / manual / directory
   status              String   @default("new") // new / probed / converted / ignored
   aiSummary           String?  @db.Text
@@ -912,7 +912,7 @@ model OutreachSequence {
   name        String
   mailbox     String              @default("")
   status      String              @default("active") // active / paused / archived
-  stepsJson   String              @default("[]") @db.LongText // [{ stepNo, delayDays, subject, body }]
+  stepsJson   String              @default(dbgenerated("('[]')")) @db.LongText // [{ stepNo, delayDays, subject, body }]
   sentCount   Int                 @default(0)
   replyCount  Int                 @default(0)
   ownerId     String?
@@ -945,9 +945,9 @@ model ShareBundle {
   tenantId    Int       @default(1)
   token       String    @unique
   title       String
-  description String    @default("") @db.Text
-  skusJson    String    @default("[]") @db.Text // string[] of SKUs
-  notes       String    @default("") @db.Text
+  description String    @default(dbgenerated("('')")) @db.Text
+  skusJson    String    @default(dbgenerated("('[]')")) @db.Text // string[] of SKUs
+  notes       String    @default(dbgenerated("('')")) @db.Text
   viewCount   Int       @default(0)
   expiresAt   DateTime?
   isActive    Boolean   @default(true)
@@ -962,7 +962,7 @@ model AutoReplyRule {
   tenantId      Int      @default(1)
   name          String
   channel       String   @default("email") // email / whatsapp / website
-  keywords      String   @default("") @db.Text // 逗号分隔关键词
+  keywords      String   @default(dbgenerated("('')")) @db.Text // 逗号分隔关键词
   replyTemplate String   @db.LongText
   enabled       Boolean  @default(true)
   hitCount      Int      @default(0)
