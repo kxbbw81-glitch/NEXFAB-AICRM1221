@@ -183,6 +183,92 @@ try {
   $verInfo = "version=v$releaseVersion`r`ndeployedAt=$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`r`n"
   [System.IO.File]::WriteAllText($serverVerFile, $verInfo, (New-Object System.Text.UTF8Encoding($false)))
 
+  # Ensure 24x7 Hostinger 15-mailbox sync daemon (GoodJobMailSync) is registered & running on LM-01
+  $mailCliDir = "C:\Users\Administrator\AppData\Local\HostingerCLI"
+  $mailEnvFile = Join-Path $mailCliDir "private\crm-sync.env"
+  $mailSyncScript = Join-Path $appDir "scripts\sync-hostinger-to-crm.mjs"
+  if ((Test-Path $mailEnvFile) -and (Test-Path $mailSyncScript)) {
+    Write-Log "Configuring 24x7 Hostinger mail sync daemon (GoodJobMailSync) on LM-01..."
+    $logsDir = Join-Path $ServerRoot "logs"
+    if (-not (Test-Path $logsDir)) { New-Item -ItemType Directory -Path $logsDir -Force | Out-Null }
+    $daemonPath = Join-Path $ServerRoot "mail-sync-daemon.ps1"
+    $daemonCode = @'
+$ErrorActionPreference = 'Continue'
+if (Test-Path 'C:\Program Files\nodejs') { $env:PATH = "C:\Program Files\nodejs;$env:PATH" }
+$mutexName = 'Global\NexFab3D_LM01_Mail_Sync_Daemon'
+$createdNew = $false
+$mutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$createdNew)
+if (-not $createdNew) { exit 0 }
+
+$cliDir = 'C:\Users\Administrator\AppData\Local\HostingerCLI'
+$envFile = Join-Path $cliDir 'private\crm-sync.env'
+$syncScript = 'D:\GoodJobServer\app\scripts\sync-hostinger-to-crm.mjs'
+$logFile = 'D:\GoodJobServer\logs\mail-sync-daemon.log'
+$statusFile = Join-Path $cliDir 'private\lm01-status.txt'
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+function Load-SyncEnv {
+  if (Test-Path $envFile) {
+    foreach ($line in (Get-Content -Path $envFile -Encoding UTF8)) {
+      if ($line -match '^([^#=]+)=(.*)$') {
+        [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), 'Process')
+      }
+    }
+  }
+}
+
+$tick = 0
+try {
+  while ($true) {
+    $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    try {
+      Load-SyncEnv
+      if ((Test-Path $logFile) -and ((Get-Item $logFile).Length -gt 5242880)) {
+        Move-Item -Path $logFile -Destination "$logFile.old" -Force -ErrorAction SilentlyContinue
+      }
+      $outboxOut = & node $syncScript --cli-dir $cliDir --outbox-only 2>&1 | Out-String
+      if ($outboxOut -and $outboxOut.Trim() -ne '') {
+        Add-Content -Path $logFile -Value "[$ts] OUTBOX: $($outboxOut.Trim())" -Encoding UTF8
+      }
+      if ($tick % 15 -eq 0) {
+        $syncOut = & node $syncScript --cli-dir $cliDir --days 3 2>&1 | Out-String
+        $lines = $syncOut -split "\r?\n" | Where-Object { $_.Trim() -ne '' }
+        $summary = if ($lines.Count -gt 0) { $lines[-1] } else { 'done' }
+        Add-Content -Path $logFile -Value "[$ts] SYNC: $summary" -Encoding UTF8
+        [System.IO.File]::WriteAllText($statusFile, "host=$env:COMPUTERNAME`r`nlastSync=$ts`r`nsummary=$summary`r`n", $utf8NoBom)
+      }
+    } catch {
+      $errMsg = $_.Exception.Message
+      Add-Content -Path $logFile -Value "[$ts] ERR: $errMsg" -Encoding UTF8
+      [System.IO.File]::WriteAllText($statusFile, "host=$env:COMPUTERNAME`r`nlastError=$ts`r`nerror=$errMsg`r`n", $utf8NoBom)
+    }
+    $tick++
+    Start-Sleep -Seconds 20
+  }
+} finally {
+  $mutex.ReleaseMutex() | Out-Null
+  $mutex.Dispose()
+}
+'@
+    [System.IO.File]::WriteAllText($daemonPath, $daemonCode, (New-Object System.Text.UTF8Encoding($false)))
+
+    try {
+      $taskName = "GoodJobMailSync"
+      $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$daemonPath`""
+      $trigger = New-ScheduledTaskTrigger -AtStartup
+      $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+      $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+      if ($existingTask -and $existingTask.State -ne "Running") {
+        Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+      }
+      Write-Log "GoodJobMailSync scheduled task registered and running (24x7 AtStartup as SYSTEM)."
+    } catch {
+      Write-Log "Warning: Failed to register GoodJobMailSync task: $($_.Exception.Message)"
+    }
+  }
+
   Write-Log "Health check passed! Deployed nexfab CRM v$releaseVersion. Cleaning up older rollback snapshots (keeping latest 2)..."
   Get-ChildItem -Path $ServerRoot -Directory -Filter "app.prev.*" |
     Sort-Object LastWriteTime -Descending |
