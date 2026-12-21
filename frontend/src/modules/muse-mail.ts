@@ -117,9 +117,12 @@ let mmAutoPollTimer: number | null = null;
 const mmState = {
   loading: false,
   analyzing: false,
+  translating: false,
   sendingReply: false,
   syncingNow: false,
   isSupervisor: false,
+  bilingualEnabled: {} as Record<string, boolean>,
+  translationsByMsgId: {} as Record<string, { subjectZh: string; bodyZh: string; engine: string; alreadyChinese: boolean }>,
   viewTab: "all" as MailBoxViewTab,
   stats: {
     totalThreads: 0,
@@ -670,6 +673,9 @@ function renderPanelHtml() {
                 </small>
               </div>
               <div class="mm-actions">
+                <button class="btn ${mmState.bilingualEnabled[activeThread.id] ? "mm-btn-active" : ""}" type="button" id="mmTranslateBtn" ${mmState.translating ? "disabled" : ""}>
+                  ${mmState.translating ? "对照翻译中..." : mmState.bilingualEnabled[activeThread.id] ? "收起对照翻译" : "一键对照翻译"}
+                </button>
                 ${activeThread.takeoverStatus === "ai_active"
                   ? `<button class="btn btn-primary" type="button" id="mmTakeoverBtn">一键人工接管（刹车）</button>`
                   : `<button class="btn" type="button" id="mmResumeAiBtn">恢复 Muse 自动回复</button>`
@@ -678,7 +684,10 @@ function renderPanelHtml() {
               </div>
             </div>
             <div class="mm-panel-body">
-              ${activeMessages.map((m, idx) => `
+              ${activeMessages.map((m, idx) => {
+                const showZh = Boolean(mmState.bilingualEnabled[activeThread.id]);
+                const tr = showZh ? mmState.translationsByMsgId[m.id] : undefined;
+                return `
                 <article class="mm-msg ${escapeHtml(m.direction)}">
                   <div class="mm-msg-head">
                     <div>
@@ -694,8 +703,18 @@ function renderPanelHtml() {
                   ` : ""}
                   <div class="mm-msg-subject">${escapeHtml(m.subject)}</div>
                   <div class="mm-msg-body">${escapeHtml(m.bodyText || "(空正文)")}</div>
-                </article>
-              `).join("")}
+                  ${showZh ? `
+                    <div class="mm-msg-zh">
+                      <div class="mm-msg-zh-head">
+                        <span>中文对照译文</span>
+                        <small>${escapeHtml(tr ? (tr.alreadyChinese ? "原文为中文" : tr.engine) : "翻译中...")}</small>
+                      </div>
+                      ${tr && !tr.alreadyChinese && tr.subjectZh && tr.subjectZh !== m.subject ? `<div class="mm-msg-zh-subject">${escapeHtml(tr.subjectZh)}</div>` : ""}
+                      <div class="mm-msg-zh-body">${escapeHtml(tr ? (tr.alreadyChinese ? "（该封邮件原文即为中文，无需翻译）" : tr.bodyZh || "(空译文)") : "正在生成中文译文...")}</div>
+                    </div>
+                  ` : ""}
+                </article>`;
+              }).join("")}
             </div>
             <div class="mm-composer">
               ${state.user && activeThread.ownerId && activeThread.ownerId !== state.user.id ? `
@@ -943,6 +962,42 @@ function bindMuseEvents() {
       toast(err instanceof Error ? err.message : "AI 复盘失败");
     } finally {
       mmState.analyzing = false;
+      renderPanelHtml();
+    }
+  });
+
+  qs<HTMLButtonElement>("#mmTranslateBtn")?.addEventListener("click", async () => {
+    if (!mmState.activeThread || mmState.translating) return;
+    const tid = mmState.activeThread.id;
+    if (mmState.bilingualEnabled[tid]) {
+      mmState.bilingualEnabled[tid] = false;
+      renderPanelHtml();
+      return;
+    }
+    const allCached = mmState.activeMessages.length > 0 && mmState.activeMessages.every((m) => Boolean(mmState.translationsByMsgId[m.id]));
+    mmState.bilingualEnabled[tid] = true;
+    if (allCached) {
+      renderPanelHtml();
+      return;
+    }
+    mmState.translating = true;
+    renderPanelHtml();
+    try {
+      const res = await api<{
+        ok: boolean;
+        engine: string;
+        translations: Record<string, { subjectZh: string; bodyZh: string; engine: string; alreadyChinese: boolean }>;
+      }>(`/api/muse-mail/threads/${encodeURIComponent(tid)}/translate`, {
+        method: "POST",
+        body: JSON.stringify({})
+      });
+      Object.assign(mmState.translationsByMsgId, res.translations || {});
+      toast(`已完成本会话对照翻译（${res.engine || "自动翻译"}）`);
+    } catch (err) {
+      mmState.bilingualEnabled[tid] = false;
+      toast(err instanceof Error ? err.message : "对照翻译失败");
+    } finally {
+      mmState.translating = false;
       renderPanelHtml();
     }
   });

@@ -4,6 +4,7 @@ import type { Express, Request, Response } from "express";
 import { requireAuth } from "../auth.js";
 import { readJsonSetting, writeJsonSetting } from "../json-settings.js";
 import { analyzeMuseMailThread } from "../muse-mail-ai.js";
+import { detectMailLanguage, translateMail, type MailTranslateApiConfig } from "../mail-translate.js";
 import { getMuseMailRepository } from "../mysql-store/muse-mail.js";
 import { asyncRoute } from "../server-core.js";
 import { getStore } from "../store.js";
@@ -18,6 +19,38 @@ import type {
 } from "../types.js";
 
 const MUSE_CONFIG_KEY = "custom_muse_webhook_config_v1";
+
+interface MuseMessageTranslationCacheItem {
+  subjectZh: string;
+  bodyZh: string;
+  sourceLang: string;
+  engine: string;
+  alreadyChinese: boolean;
+  translatedAt: string;
+}
+
+const museTranslationCache = new Map<string, MuseMessageTranslationCacheItem>();
+
+function pickTranslateApiConfig(teamId: string): MailTranslateApiConfig | null {
+  const store = getStore();
+  const cfg = store.aiModelConfigs.find(
+    (c) =>
+      c.enabled &&
+      c.apiKey &&
+      c.baseUrl &&
+      c.model &&
+      (c.protocol === "openai-compatible" || !c.protocol) &&
+      (!teamId || teamId === "all" || c.teamId === teamId || c.teamId === "all")
+  );
+  if (!cfg) return null;
+  return {
+    name: cfg.name || cfg.model,
+    protocol: cfg.protocol || "openai-compatible",
+    baseUrl: cfg.baseUrl,
+    apiKey: cfg.apiKey,
+    model: cfg.model
+  };
+}
 
 function isSupervisorRole(role?: string): boolean {
   return role === "manager" || role === "admin" || role === "super_admin";
@@ -986,6 +1019,104 @@ export function registerMuseMailRoutes(app: Express) {
     const messages = await repo.listMessagesByThread(thread.id);
     const outbox = await repo.listOutboxByThread(thread.id);
     res.json({ ok: true, outboxId, isSubstitute, actorName: user.name, ownerName: ownerLabel, thread, messages, outbox });
+  }));
+
+  app.post("/api/muse-mail/threads/:id/translate", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(String(req.params.id || ""));
+    if (!thread) { res.status(404).json({ message: "会话不存在" }); return; }
+    if (!canUserSeeThread(user, thread)) { res.status(403).json({ message: "无权查看该会话" }); return; }
+
+    const force = Boolean(req.body?.force);
+    const messages = await repo.listMessagesByThread(thread.id);
+    const apiCfg = pickTranslateApiConfig(thread.teamId);
+    const translations: Record<string, MuseMessageTranslationCacheItem> = {};
+    let engineUsed = "";
+
+    const queue = [...messages];
+    const workers = Array.from({ length: Math.min(3, Math.max(1, queue.length)) }, async () => {
+      while (queue.length) {
+        const msg = queue.shift();
+        if (!msg) break;
+        const cached = !force ? museTranslationCache.get(msg.id) : undefined;
+        if (cached) {
+          translations[msg.id] = cached;
+          if (!engineUsed && cached.engine) engineUsed = cached.engine;
+          continue;
+        }
+        const rawBody = (msg.bodyText || "").trim();
+        const rawSubject = (msg.subject || "").trim();
+        const detected = detectMailLanguage(`${rawSubject}\n${rawBody}`);
+        if (detected === "zh" || (!rawBody && !rawSubject)) {
+          const item: MuseMessageTranslationCacheItem = {
+            subjectZh: rawSubject,
+            bodyZh: rawBody,
+            sourceLang: "zh",
+            engine: "原文为中文",
+            alreadyChinese: true,
+            translatedAt: new Date().toISOString()
+          };
+          museTranslationCache.set(msg.id, item);
+          translations[msg.id] = item;
+          continue;
+        }
+
+        try {
+          let subjectZh = rawSubject;
+          let bodyZh = "";
+          let engine = "";
+          if (rawSubject && detectMailLanguage(rawSubject) !== "zh") {
+            const sRes = await translateMail({
+              text: rawSubject.slice(0, 500),
+              sourceLang: detected === "unknown" ? "en" : detected,
+              targetLang: "zh-CN",
+              api: apiCfg,
+              engine: "auto"
+            });
+            subjectZh = sRes.text || rawSubject;
+            engine = sRes.engine;
+          }
+          if (rawBody) {
+            const bRes = await translateMail({
+              text: rawBody.slice(0, 7500),
+              sourceLang: detected === "unknown" ? "en" : detected,
+              targetLang: "zh-CN",
+              api: apiCfg,
+              engine: "auto"
+            });
+            bodyZh = bRes.text || "";
+            engine = bRes.engine || engine;
+          }
+          const item: MuseMessageTranslationCacheItem = {
+            subjectZh,
+            bodyZh,
+            sourceLang: detected,
+            engine: engine || "自动翻译",
+            alreadyChinese: false,
+            translatedAt: new Date().toISOString()
+          };
+          museTranslationCache.set(msg.id, item);
+          translations[msg.id] = item;
+          if (!engineUsed && item.engine) engineUsed = item.engine;
+        } catch (err) {
+          translations[msg.id] = {
+            subjectZh: rawSubject,
+            bodyZh: `（翻译暂不可用：${err instanceof Error ? err.message : "网络异常"}）`,
+            sourceLang: detected,
+            engine: "翻译失败",
+            alreadyChinese: false,
+            translatedAt: new Date().toISOString()
+          };
+        }
+      }
+    });
+    await Promise.all(workers);
+
+    res.json({ ok: true, threadId: thread.id, engine: engineUsed || "自动翻译", translations });
   }));
 
   app.post("/api/muse-mail/threads/:id/analyze", requireAuth, asyncRoute(async (req: Request, res: Response) => {

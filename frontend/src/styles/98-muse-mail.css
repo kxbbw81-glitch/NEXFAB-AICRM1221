@@ -84,6 +84,23 @@
 #muse-mail .mm-msg-body {
   font-size: 12.5px; line-height: 1.65; color: var(--ink, #1e293b); white-space: pre-wrap; word-break: break-word;
 }
+#muse-mail .mm-btn-active {
+  background: var(--brand-tint, #eff6ff); border-color: var(--brand, #2563eb); color: var(--brand, #1d4ed8); font-weight: 600;
+}
+#muse-mail .mm-msg-zh {
+  margin-top: 6px; padding: 9px 11px; border-radius: 8px;
+  background: #f8fafc; border: 1px dashed #cbd5e1; border-left: 3px solid #0f766e;
+  display: grid; gap: 4px;
+}
+#muse-mail .mm-msg-zh-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 11px; font-weight: 600; color: #0f766e;
+}
+#muse-mail .mm-msg-zh-head small { font-weight: 400; color: var(--muted, #64748b); }
+#muse-mail .mm-msg-zh-subject { font-size: 12px; font-weight: 600; color: #0f172a; }
+#muse-mail .mm-msg-zh-body {
+  font-size: 12.5px; line-height: 1.65; color: #334155; white-space: pre-wrap; word-break: break-word;
+}
 
 #muse-mail .mm-composer {
   padding: 10px 12px; border-top: 1px solid var(--line, #eef2f6); display: grid; gap: 8px; background: var(--surface-2, #f8fafc);
