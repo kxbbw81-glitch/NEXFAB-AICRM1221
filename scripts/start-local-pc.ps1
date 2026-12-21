@@ -55,5 +55,18 @@ if ($DevMode) {
   Write-Host "[NexFab Local] 4/4 构建并启动本地生产服务 http://127.0.0.1:$Port ..." -ForegroundColor Green
   & npx.cmd next build
   if ($LASTEXITCODE -ne 0) { throw "next build 失败" }
-  & npx.cmd next start -p $Port -H 127.0.0.1
+  $standaloneDir = Join-Path $RepoDir ".next\standalone"
+  if (Test-Path (Join-Path $standaloneDir "server.js")) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $standaloneDir ".next") | Out-Null
+    Copy-Item -Recurse -Force (Join-Path $RepoDir ".next\static") (Join-Path $standaloneDir ".next\static")
+    if (Test-Path (Join-Path $RepoDir "public")) {
+      Copy-Item -Recurse -Force (Join-Path $RepoDir "public") (Join-Path $standaloneDir "public")
+    }
+    $env:PORT = "$Port"
+    $env:HOSTNAME = "127.0.0.1"
+    $env:NODE_ENV = "production"
+    & node (Join-Path $standaloneDir "server.js")
+  } else {
+    & npx.cmd next start -p $Port -H 127.0.0.1
+  }
 }

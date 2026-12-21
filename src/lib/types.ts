@@ -60,6 +60,7 @@ export type ModuleKey =
   | 'world_clock'
   | 'share_bundles'
   | 'auto_reply'
+  | 'production_tracking'
 
 export interface NavItem {
   key: ModuleKey

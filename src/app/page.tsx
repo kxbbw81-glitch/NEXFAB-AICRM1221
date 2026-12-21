@@ -76,6 +76,7 @@ import { CustomerDedupeView } from '@/components/crm/views/customer-dedupe-view'
 import { WorldClockView } from '@/components/crm/views/world-clock-view'
 import { ShareBundlesView } from '@/components/crm/views/share-bundles-view'
 import { AutoReplyView } from '@/components/crm/views/auto-reply-view'
+import { ProductionTrackingView } from '@/components/crm/views/production-tracking-view'
 import { NavigationPlaceholderView } from '@/components/crm/views/navigation-placeholder-view'
 import { getNavigationModule, getNavigationSubItem } from '@/lib/navigation'
 
@@ -346,6 +347,7 @@ function ModuleView() {
       case 'world_clock': return <WorldClockView />
       case 'share_bundles': return <ShareBundlesView />
       case 'auto_reply': return <AutoReplyView />
+      case 'production_tracking': return <ProductionTrackingView />
       default: return <WorkbenchView />
     }
   }

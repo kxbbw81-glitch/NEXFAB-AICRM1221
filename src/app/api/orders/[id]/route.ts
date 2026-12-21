@@ -35,6 +35,7 @@ export async function PUT(
     const body = await request.json()
     const updateData: Record<string, unknown> = {}
     if (body.status !== undefined) updateData.status = body.status
+    if (body.fulfillmentStatus !== undefined) updateData.fulfillmentStatus = body.fulfillmentStatus
     if (body.paymentTerm !== undefined) updateData.paymentTerm = body.paymentTerm
     if (body.deliveryDate !== undefined) updateData.deliveryDate = body.deliveryDate ? new Date(body.deliveryDate) : null
     if (body.paidAmount !== undefined) updateData.paidAmount = body.paidAmount
@@ -49,3 +50,5 @@ export async function PUT(
     return NextResponse.json({ success: false, error: '更新订单失败' }, { status: 500 })
   }
 }
+
+export const PATCH = PUT

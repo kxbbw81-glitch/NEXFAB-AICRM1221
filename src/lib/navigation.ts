@@ -52,7 +52,7 @@ export const NAVIGATION_MODULES: NavigationModule[] = [
       { key: 'morning-view', label: '晨会视图', description: '晨会四卡：优先级结论、高风险金额、待协同、今日动作 + 客户动态明细。', existingView: 'morning_view', ai: true },
       { key: 'operating-brief', label: '经营简报', description: '按角色聚合的经营简报：核心 KPI、销售管道、团队业绩、回款与风险、行动项。', existingView: 'operating_brief', ai: true },
       { key: 'todo-list', label: '待办清单', description: '复用既有活动记录与待办列表。', existingView: 'activities' },
-      { key: 'followup-pipeline', label: '跟进与管道', description: '跟进与管道页面待接入。' },
+      { key: 'followup-pipeline', label: '跟进与管道', description: '商机阶段管道与跟进推进一体化看板。', existingView: 'opportunities', ai: true },
       { key: 'approval-center', label: '审批中心', description: '待我审批（报价/折扣/低毛利/单证/放行）与审批历史。AI 只标注风险，不做决定。', existingView: 'approvals' },
     ],
   },
@@ -118,7 +118,7 @@ export const NAVIGATION_MODULES: NavigationModule[] = [
     items: [
       { key: 'sample-management', label: '样品管理', description: '复用既有样品管理页面。', existingView: 'samples', ai: true },
       { key: 'contract-orders', label: '合同订单', description: '复用既有订单管理页面。', existingView: 'orders', ai: true },
-      { key: 'production-tracking', label: '生产跟踪', description: '生产跟踪页面待接入。', ai: true },
+      { key: 'production-tracking', label: '生产跟踪', description: '大货订单排产、挤出/绕卷生产、质检入库与发运进度看板。', existingView: 'production_tracking', ai: true },
       { key: 'logistics-management', label: '物流与装柜', description: '国际快递/海运运单追踪 + 20GP/40GP/40HQ 3D耗材装柜体积重量计算器。', existingView: 'logistics', ai: true },
       { key: 'document-management', label: '单证管理', description: '一键从报价/订单生成 PI 形式发票、CI 商业发票、PL 装箱单与外贸合同并打印导出。', existingView: 'trade_documents', ai: true },
     ],
