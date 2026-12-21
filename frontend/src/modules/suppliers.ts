@@ -228,7 +228,8 @@ export function renderSuppliers() {
 
   tbody.innerHTML = rows.length ? rows.map((supplier) => `<tr data-supplier-id="${escapeHtml(supplier.id)}" class="${supplier.id === state.selectedSupplierId ? "selected" : ""}">
     <td><input type="checkbox" class="supplier-row-check" data-supplier-check="${escapeHtml(supplier.id)}" aria-label="选择 ${escapeHtml(supplier.company)}"${state.selectedSupplierIds.includes(supplier.id) ? " checked" : ""} /></td>
-    <td><div class="company">${countryFlag(supplier.country)}<div><button type="button" class="customer-name" data-open-supplier="${escapeHtml(supplier.id)}" title="查看供应商详情">${escapeHtml(supplier.company)}</button><span>${supplier.code ? `<b class="sup-code">${escapeHtml(supplier.code)}</b> · ` : ""}${escapeHtml(supplier.country || "国家待补充")} · ${escapeHtml(supplier.contact || "联系人待补充")}</span></div></div></td>
+    <td><b class="sup-code" style="display:inline-block;padding:2px 8px;border-radius:6px;background:var(--surface-2,#f1f5f9);border:1px solid var(--line,#cbd5e1);font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:nowrap;">${escapeHtml(supplier.code || "未编码")}</b></td>
+    <td><div class="company">${countryFlag(supplier.country)}<div><button type="button" class="customer-name" data-open-supplier="${escapeHtml(supplier.id)}" title="查看供应商详情">${escapeHtml(supplier.company)}</button><span>${escapeHtml(supplier.country || "国家待补充")} · ${escapeHtml(supplier.contact || "联系人待补充")}</span></div></div></td>
     <td><div class="sup-category-cell" title="${escapeHtml(supplier.category || "供应品类待补充")}">${escapeHtml(categoryText(supplier, 18) || "品类待补充")}</div></td>
     <td><div class="customer-value-cell">${supplierGradeChip(supplier)}${supplierStatusBadge(supplier)}</div></td>
     <td>${supplierContactCell(supplier)}</td>
@@ -236,8 +237,8 @@ export function renderSuppliers() {
     <td>${supplierUpdatedCell(supplier)}</td>
     <td><div class="customer-row-actions"><button class="btn" type="button" data-supplier-action="view" data-supplier-row-id="${escapeHtml(supplier.id)}">详情</button><button class="btn" type="button" data-supplier-action="edit" data-supplier-row-id="${escapeHtml(supplier.id)}">编辑</button>${supplierCanDelete() ? `<button class="btn sup-action-delete" type="button" data-supplier-action="delete" data-supplier-row-id="${escapeHtml(supplier.id)}">删除</button>` : ""}</div></td>
   </tr>`).join("") : (state.suppliers.length
-    ? `<tr><td colspan="8" class="empty-cell">没有符合筛选条件的供应商。<button class="btn tiny" id="supplierEmptyReset" type="button">清空筛选</button></td></tr>`
-    : `<tr><td colspan="8" class="empty-cell">${state.suppliersLoaded ? "暂无供应商，点右上角「新增供应商」开始建档。" : "供应商数据加载中…"}</td></tr>`);
+    ? `<tr><td colspan="9" class="empty-cell">没有符合筛选条件的供应商。<button class="btn tiny" id="supplierEmptyReset" type="button">清空筛选</button></td></tr>`
+    : `<tr><td colspan="9" class="empty-cell">${state.suppliersLoaded ? "暂无供应商，点右上角「新增供应商」开始建档。" : "供应商数据加载中…"}</td></tr>`);
 
   const mobile = qs<HTMLElement>("#supplierMobileList");
   if (mobile) {
