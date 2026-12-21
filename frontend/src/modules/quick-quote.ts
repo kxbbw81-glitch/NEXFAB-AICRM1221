@@ -1513,13 +1513,88 @@ ${bulkTierZh}${mbTermsZh}${optBlockZh}
 
 /* ===================== 一键转 CRM 单据平台正式 Quotation / PI ===================== */
 
-function pushToTradeDocument(docType: "QUOTATION" | "PI") {
+async function pushToTradeDocument(docType: "QUOTATION" | "PI") {
   if (!qqState.cart.length) {
     toast("请先添加至少 1 款产品再生成正式单证", "error");
     return;
   }
   const totals = computeCartTotals();
   const calc = calculateForMode(qqState.modeId, totals);
+
+  // === CUSTOM START: finance-model L3 PI gate ===
+  if (docType === "PI") {
+    const hasSpecialty = qqState.cart.some((i) => i.isSpecialty);
+    try {
+      const gate = await api<{
+        ok: boolean;
+        allowed: boolean;
+        requiredFloor: number;
+        marginRealPct: number;
+        pendingTicketId?: string;
+        message?: string;
+      }>(
+        `/api/finance-model/pi-gate?quoteCode=${encodeURIComponent(qqState.quoteCode)}&marginRealPct=${encodeURIComponent(calc.marginRealPct.toFixed(2))}&hasSpecialty=${hasSpecialty ? "1" : "0"}`
+      );
+      if (!gate.allowed) {
+        const reasonHtml = `
+          <div style="display:grid;gap:12px;font-size:13px;">
+            <div style="padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;">
+              <b>🔒 L3 财务毛利红线强锁拦截</b>
+              <p style="margin:6px 0 0;">${escapeHtml(gate.message || "当前毛利率低于公司红线，禁止直接生成正式 PI。")}</p>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;font-size:12px;background:#f8fafc;padding:10px 12px;border-radius:8px;">
+              <div>报价编号：<b>${escapeHtml(qqState.quoteCode)}</b></div>
+              <div>客户：<b>${escapeHtml(qqState.customer.company || qqState.customer.contact || "未填")}</b></div>
+              <div>当前预估净毛利：<b style="color:#dc2626;">${calc.marginRealPct.toFixed(1)}%</b></div>
+              <div>公司最低红线：<b>${gate.requiredFloor.toFixed(1)}%</b>（${hasSpecialty ? "特种/工程料" : "常规料"}）</div>
+            </div>
+            ${gate.pendingTicketId ? `
+              <p style="margin:0;color:#b45309;">该报价单已提交审批（单号 ${escapeHtml(gate.pendingTicketId)}），请联系主管或财务在「报价风控」批准放行后再点生成 PI。</p>
+            ` : `
+              <label style="display:grid;gap:4px;">
+                <span>申请特批说明（将直达「报价风控 → 低毛利审批」）：</span>
+                <textarea id="qqL3ReasonInput" rows="3" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" placeholder="例如：德国打印农场大客户首单抢单，后续月均复购 1,000 卷..."></textarea>
+              </label>
+            `}
+          </div>
+        `;
+        const footHtml = gate.pendingTicketId
+          ? `<button type="button" class="btn" data-close-modal>关闭</button><button type="button" class="btn btn-primary" id="qqJumpGovernanceBtn">查看审批进度</button>`
+          : `<button type="button" class="btn" data-close-modal>返回调价</button><button type="button" class="btn btn-primary" id="qqSubmitL3Btn">提交 L3 特批申请</button>`;
+        openModal("L3 低毛利转正式 PI 风控拦截", reasonHtml, footHtml);
+        qs<HTMLButtonElement>("#qqJumpGovernanceBtn")?.addEventListener("click", () => {
+          document.querySelector<HTMLButtonElement>("[data-close-modal]")?.click();
+          activateNavView("quote-governance");
+        });
+        qs<HTMLButtonElement>("#qqSubmitL3Btn")?.addEventListener("click", async () => {
+          const reason = qs<HTMLTextAreaElement>("#qqL3ReasonInput")?.value.trim() || "";
+          try {
+            await api("/api/finance-model/pi-gate/request", {
+              method: "POST",
+              body: JSON.stringify({
+                quoteCode: qqState.quoteCode,
+                company: qqState.customer.company || qqState.customer.contact || "未填客户",
+                currency: qqState.currency,
+                quoteTotalCur: r2(calc.quoteTotalRmb / Math.max(0.0001, Number(qqState.fxRate) || getCurrencyMeta().rate)),
+                marginRealPct: calc.marginRealPct,
+                discountPct: qqState.discountPct,
+                hasSpecialty,
+                reason
+              })
+            });
+            document.querySelector<HTMLButtonElement>("[data-close-modal]")?.click();
+            toast("已提交 L3 低毛利特批申请，主管/财务批准后即可放行转 PI", "ok");
+          } catch (err) {
+            toast(err instanceof Error ? err.message : "提交 L3 审批失败", "error");
+          }
+        });
+        return;
+      }
+    } catch {
+      // 网络波动时不阻断本地草稿，仅提示
+    }
+  }
+  // === CUSTOM END: finance-model L3 PI gate ===
   const exwCalc = calculateForMode("EXW", totals);
   const modeObj = getActiveMode();
   const country = getActiveCountry();
@@ -2351,6 +2426,21 @@ export function renderQuickQuote() {
   const root = qs<HTMLElement>("#quick-quote");
   if (!root) return;
 
+  // 静默拉取全站统一财务基准（汇率与红线），确保全员口径一致
+  void api<{ ok: boolean; config: { fxRates: Record<string, number>; minMarginStdPct: number; minMarginSpecPct: number; freeSampleSpools: number } }>("/api/finance-model/config")
+    .then((res) => {
+      if (!res?.config) return;
+      for (const [cur, rate] of Object.entries(res.config.fxRates || {})) {
+        if (QQ_CURRENCY_META[cur] && Number(rate) > 0) {
+          QQ_CURRENCY_META[cur].rate = Number(rate);
+        }
+      }
+      qqTeamRules.minMarginStdPct = res.config.minMarginStdPct;
+      qqTeamRules.minMarginSpecPct = res.config.minMarginSpecPct;
+      qqTeamRules.freeSampleSpools = res.config.freeSampleSpools;
+    })
+    .catch(() => undefined);
+
   const country = getActiveCountry();
   const pol = qqState.policyOpts;
 
@@ -2358,9 +2448,9 @@ export function renderQuickQuote() {
     <div class="qq-wrap">
       <header class="qq-topbar">
         <div class="qq-topbar-title">
-          <p class="pc-eyebrow">Quick Quote v6.6 · 外贸极速核价与合规话术引擎</p>
+          <p class="pc-eyebrow">Quick Quote v6.10 · Master SOP v3.10 · 外贸极速核价与统一财务风控引擎</p>
           <h1>外贸快速报价台</h1>
-          <p class="pc-sub">直连 CRM 91 款产品库与 TDS 物性库 · 款式→单色 SKU 二级联动 · 默认汇率 7 · 48 国 6 模式核价并转正式 PI</p>
+          <p class="pc-sub">直连 CRM 89 款产品库与 TDS 物性库 · 款式→单色 SKU 二级联动 · 默认汇率 6.65（公司统一财务基准）· L3 毛利红线强锁</p>
         </div>
         <div class="qq-topbar-controls">
           <div class="pc-toggle" role="tablist">

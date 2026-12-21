@@ -56,6 +56,9 @@ import { registerSamplesRoutes } from "./routes/samples.js";
 import { registerRepurchaseRoutes } from "./routes/repurchase.js";
 import { registerMorningBriefRoutes } from "./routes/morning-brief.js";
 import { registerQuoteGovernanceRoutes } from "./routes/quote-governance.js";
+// === CUSTOM START: finance-model ===
+import { registerFinanceModelRoutes } from "./routes/finance-model.js";
+// === CUSTOM END: finance-model ===
 import { registerTdsQaRoutes } from "./routes/tds-qa.js";
 // === CUSTOM END: muse-mail ===
 import { loadComputePreferences, loadComputeState } from "./ai-compute.js";
@@ -105,6 +108,9 @@ registerSamplesRoutes(app);
 registerRepurchaseRoutes(app);
 registerMorningBriefRoutes(app);
 registerQuoteGovernanceRoutes(app);
+// === CUSTOM START: finance-model ===
+registerFinanceModelRoutes(app);
+// === CUSTOM END: finance-model ===
 registerTdsQaRoutes(app);
 // === CUSTOM END: muse-mail ===
 
