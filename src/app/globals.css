@@ -44,72 +44,74 @@
 }
 
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* === nexfab Official VI Tokens (Deep Space Tech Blue + Industrial Amber + Clean Neutral Canvas) === */
+  --radius: 0.5rem;
+  --background: #f5f6f8;
+  --foreground: #0c1220;
+  --card: #ffffff;
+  --card-foreground: #0c1220;
+  --popover: #ffffff;
+  --popover-foreground: #0c1220;
+  --primary: #2f6bff;
+  --primary-foreground: #ffffff;
+  --secondary: #eef3ff;
+  --secondary-foreground: #1d4fd8;
+  --muted: #f0f3f8;
+  --muted-foreground: #5c667a;
+  --accent: #eef3ff;
+  --accent-foreground: #1d4fd8;
+  --destructive: #be123c;
+  --border: #e3e8f0;
+  --input: #cbd3e1;
+  --ring: #2f6bff;
+  --chart-1: #2f6bff;
+  --chart-2: #ffb81c;
+  --chart-3: #0e7490;
+  --chart-4: #15803d;
+  --chart-5: #be123c;
+  /* Deep Space Industrial Dark Sidebar (#0b0f1a) */
+  --sidebar: #0b0f1a;
+  --sidebar-foreground: #cfd9ee;
+  --sidebar-primary: #2f6bff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #162036;
+  --sidebar-accent-foreground: #8ab4ff;
+  --sidebar-border: rgba(148, 175, 224, 0.14);
+  --sidebar-ring: #2f6bff;
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #0b0f1a;
+  --foreground: #eef2fa;
+  --card: #131a2b;
+  --card-foreground: #eef2fa;
+  --popover: #131a2b;
+  --popover-foreground: #eef2fa;
+  --primary: #2f6bff;
+  --primary-foreground: #ffffff;
+  --secondary: #1c2640;
+  --secondary-foreground: #b7ceff;
+  --muted: #162036;
+  --muted-foreground: #8ea0c4;
+  --accent: #1c2640;
+  --accent-foreground: #8ab4ff;
+  --destructive: #e11d48;
+  --border: #26314d;
+  --input: #2a3552;
+  --ring: #6f9bff;
+  --chart-1: #6f9bff;
+  --chart-2: #ffb81c;
+  --chart-3: #38bdf8;
+  --chart-4: #7ee0a5;
+  --chart-5: #fb7185;
+  --sidebar: #070a12;
+  --sidebar-foreground: #cfd9ee;
+  --sidebar-primary: #2f6bff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #131a2b;
+  --sidebar-accent-foreground: #8ab4ff;
+  --sidebar-border: rgba(148, 175, 224, 0.12);
+  --sidebar-ring: #6f9bff;
 }
 
 @layer base {
@@ -134,63 +136,308 @@
 }
 
 .crm-scrollbar::-webkit-scrollbar-thumb {
-  background: oklch(0.696 0.17 162.48 / 40%);
+  background: rgba(47, 107, 255, 0.28);
   border-radius: 3px;
 }
 
 .crm-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.696 0.17 162.48 / 60%);
+  background: rgba(47, 107, 255, 0.5);
 }
 
 .dark .crm-scrollbar::-webkit-scrollbar-thumb {
-  background: oklch(0.696 0.17 162.48 / 30%);
+  background: rgba(111, 155, 255, 0.26);
 }
 
 .dark .crm-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.696 0.17 162.48 / 50%);
+  background: rgba(111, 155, 255, 0.45);
 }
 
 
 
-/* KPI Card Gradients */
+/* nexfab Executive KPI Cards (crisp neutral surface + 3px left accent anchor, no loud pastel gradients) */
 .kpi-emerald {
-  background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 50%, #a7f3d0 100%);
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
+  border-left: 3px solid #2f6bff;
 }
 
 .kpi-amber {
-  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 50%, #fde68a 100%);
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
+  border-left: 3px solid #ffb81c;
 }
 
 .kpi-rose {
-  background: linear-gradient(135deg, #fff1f2 0%, #ffe4e6 50%, #fecdd3 100%);
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
+  border-left: 3px solid #be123c;
 }
 
 .kpi-sky {
-  background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 50%, #bae6fd 100%);
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
+  border-left: 3px solid #0e7490;
 }
 
 .kpi-violet {
-  background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 50%, #ddd6fe 100%);
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
+  border-left: 3px solid #1d4fd8;
 }
 
 .dark .kpi-emerald {
-  background: linear-gradient(135deg, #052e16 0%, #064e3b 50%, #065f46 100%);
+  background: #131a2b;
+  border: 1px solid #26314d;
+  border-left: 3px solid #6f9bff;
 }
 
 .dark .kpi-amber {
-  background: linear-gradient(135deg, #451a03 0%, #78350f 50%, #92400e 100%);
+  background: #131a2b;
+  border: 1px solid #26314d;
+  border-left: 3px solid #ffb81c;
 }
 
 .dark .kpi-rose {
-  background: linear-gradient(135deg, #4c0519 0%, #881337 50%, #9f1239 100%);
+  background: #131a2b;
+  border: 1px solid #26314d;
+  border-left: 3px solid #fb7185;
 }
 
 .dark .kpi-sky {
-  background: linear-gradient(135deg, #082f49 0%, #0c4a6e 50%, #075985 100%);
+  background: #131a2b;
+  border: 1px solid #26314d;
+  border-left: 3px solid #38bdf8;
 }
 
 .dark .kpi-violet {
-  background: linear-gradient(135deg, #2e1065 0%, #4c1d95 50%, #5b21b6 100%);
+  background: #131a2b;
+  border: 1px solid #26314d;
+  border-left: 3px solid #818cf8;
+}
+
+/* === nexfab Official VI Split-Screen Login === */
+.nf-login {
+  display: grid;
+  grid-template-columns: 1.18fr 0.82fr;
+  min-height: 100vh;
+  background: #ffffff;
+  color: #0c1220;
+}
+.nf-login-visual {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 40px 54px 36px;
+  background:
+    radial-gradient(860px 420px at 84% -6%, rgba(47, 107, 255, 0.42), transparent 65%),
+    radial-gradient(520px 360px at 12% 108%, rgba(255, 184, 28, 0.14), transparent 60%),
+    #0b0f1a;
+  color: #ffffff;
+}
+.nf-login-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(148, 175, 224, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 175, 224, 0.06) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(circle at 45% 45%, #000 35%, transparent 90%);
+  pointer-events: none;
+}
+.nf-brand-lockup {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+}
+.nf-brand-lockup svg {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  filter: drop-shadow(0 6px 16px rgba(47, 107, 255, 0.35));
+}
+.nf-brand-wordmark {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.nf-brand-wordmark strong {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  color: #ffffff;
+  line-height: 1;
+}
+.nf-brand-wordmark strong b {
+  color: #6f9bff;
+  font-weight: 800;
+}
+.nf-brand-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(47, 107, 255, 0.18);
+  border: 1px solid rgba(111, 155, 255, 0.34);
+  color: #b7ceff;
+}
+.nf-hero-main {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 26px;
+  max-width: 620px;
+  margin: auto 0;
+  padding: 20px 0;
+}
+.nf-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #ffb81c;
+}
+.nf-eyebrow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffb81c;
+  box-shadow: 0 0 12px rgba(255, 184, 28, 0.85);
+}
+.nf-hero-title {
+  margin: 0;
+  font-size: clamp(32px, 3.6vw, 48px);
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+}
+.nf-hero-title em {
+  font-style: normal;
+  color: #6f9bff;
+}
+.nf-hero-lead {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.7;
+  color: #aebbd6;
+  max-width: 540px;
+}
+.nf-spec-card {
+  background: rgba(19, 26, 43, 0.88);
+  border: 1px solid #26314d;
+  border-radius: 16px;
+  padding: 18px 22px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 2;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(8px);
+}
+.nf-spec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #7f8db0;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.nf-spec-pill {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(126, 224, 165, 0.12);
+  color: #7ee0a5;
+  border: 1px solid rgba(126, 224, 165, 0.25);
+}
+.nf-spec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px dashed #2a3552;
+  color: #cfd9ee;
+}
+.nf-spec-row:last-child { border-bottom: 0; }
+.nf-spec-val { color: #7ee0a5; font-weight: 600; text-align: right; }
+.nf-spec-val.blue { color: #6f9bff; }
+.nf-spec-val.amber { color: #ffb81c; }
+.nf-swatches-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nf-swatches-label { font-size: 11.5px; color: #7f8db0; letter-spacing: 0.06em; text-transform: uppercase; margin-right: 4px; }
+.nf-swatches { display: flex; align-items: center; gap: 7px; }
+.nf-swatches i { display: block; width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.32), 0 2px 6px rgba(0, 0, 0, 0.25); }
+.nf-visual-foot {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(148, 175, 224, 0.14);
+  font-size: 12px;
+  color: #8ea0c4;
+}
+.nf-login-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 36px;
+  background: linear-gradient(180deg, #ffffff 0%, #f5f7fb 100%);
+}
+.nf-login-card {
+  width: 100%;
+  max-width: 416px;
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
+  border-radius: 18px;
+  padding: 34px 32px 28px;
+  box-shadow: 0 20px 48px rgba(12, 18, 32, 0.07);
+}
+.nf-panel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: #eef3ff;
+  border: 1px solid #cddbff;
+  color: #1d4fd8;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  margin-bottom: 18px;
+}
+.nf-panel-badge i { width: 7px; height: 7px; border-radius: 50%; background: #2f6bff; display: inline-block; }
+.nf-panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.nf-panel-head svg { width: 28px; height: 28px; flex: none; }
+.nf-panel-head h2 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.03em; color: #0c1220; }
+.nf-panel-head h2 b { color: #2f6bff; }
+.nf-panel-sub { margin: 0 0 22px; font-size: 13.5px; color: #5c667a; line-height: 1.55; }
+.nf-login-foot {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid #e3e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: #5c667a;
+}
+@media (max-width: 960px) {
+  .nf-login { grid-template-columns: 1fr; }
+  .nf-login-visual { padding: 28px 24px; gap: 20px; }
+  .nf-spec-card, .nf-swatches-bar { display: none; }
+  .nf-login-panel { padding: 28px 20px 40px; }
 }
 
 /* Status Badge Colors */

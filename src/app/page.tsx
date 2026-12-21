@@ -140,143 +140,245 @@ const roleCards = [
 ]
 
 function RoleSelectionScreen({ onSelect }: { onSelect: (user: User) => void }) {
-  // NexFab 3D 官方 VI 视觉规范：深海工业蓝 + 3D 立方体标识 + 91-SKU/15邮箱规格卡
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState('')
+  const [showQuickRoles, setShowQuickRoles] = useState(false)
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!email.trim() || !password) {
+      setErrorMsg('请输入工作账号与登录密码')
+      return
+    }
+    setSubmitting(true)
+    setErrorMsg('')
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', email: email.trim(), password }),
+      })
+      const data = await res.json()
+      if (data.success && data.data) {
+        if (data.rememberToken) {
+          localStorage.setItem('nexfab_remember', data.rememberToken)
+        }
+        onSelect(data.data)
+      } else {
+        setErrorMsg(data.error || data.message || '账号或密码错误，请核对后重试')
+      }
+    } catch {
+      setErrorMsg('网络请求失败，请检查服务连接后重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleQuickRole = async (card: (typeof roleCards)[number]) => {
+    setSubmitting(true)
+    setErrorMsg('')
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', email: card.email, password: 'admin' }),
+      })
+      const data = await res.json()
+      if (data.success && data.data) {
+        if (data.rememberToken) {
+          localStorage.setItem('nexfab_remember', data.rememberToken)
+        }
+        onSelect(data.data)
+      } else {
+        setErrorMsg(data.error || '演示账号未启用，请使用上方正式工作账号密码登录')
+      }
+    } catch {
+      setErrorMsg('网络请求失败，请稍后重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  // === nexfab Official VI Split-Screen Login (1:1 restored from previous GoodJob nexfab VI) ===
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-[#0b1f3a] to-slate-900 text-slate-50 flex items-center justify-center p-4">
-      <motion.div
-        className="max-w-5xl w-full"
-        initial={false}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-      >
-        {/* NexFab 3D VI Brand Header & Spec Card */}
-        <div className="flex flex-col md:flex-row items-center justify-between gap-6 mb-8 p-6 rounded-2xl border border-sky-500/20 bg-slate-900/60 backdrop-blur">
-          <div className="flex items-center gap-4">
-            <div className="h-14 w-14 rounded-xl bg-gradient-to-br from-sky-500 via-blue-600 to-teal-500 text-white flex items-center justify-center shadow-lg shadow-sky-500/30 shrink-0">
-              <svg viewBox="0 0 32 32" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="2">
-                <polygon points="16,3 28,10 28,22 16,29 4,22 4,10" />
-                <polyline points="4,10 16,17 28,10" />
-                <line x1="16" y1="17" x2="16" y2="29" />
-              </svg>
+    <section className="nf-login" aria-label="登录">
+      <div className="nf-login-visual">
+        <div className="nf-login-grid" aria-hidden="true" />
+
+        <div className="nf-brand-lockup" aria-label="nexfab CRM">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="#0c1220" />
+            <path d="M16 2l12 7-12 7L4 9z" fill="#2f6bff" />
+            <path d="M16 16l12-7v14l-12 7z" fill="#ffb81c" opacity=".95" />
+          </svg>
+          <div className="nf-brand-wordmark">
+            <strong>nex<b>fab</b></strong>
+            <span className="nf-brand-tag">CRM Workspace</span>
+          </div>
+        </div>
+
+        <div className="nf-hero-main">
+          <div className="nf-eyebrow">
+            <span className="nf-eyebrow-dot" />
+            Factory-Direct · 3D Printing Materials CRM
+          </div>
+
+          <h1 className="nf-hero-title">
+            Engineered for<br /><em>every layer &amp; every deal.</em>
+          </h1>
+
+          <p className="nf-hero-lead">
+            nexfab 内部外贸增长与核价协同中台 —— 统一管理 91-SKU 3D 耗材快速报价、15 邮箱客户往来 AI 洞察、WhatsApp 沟通与全球订单履约。
+          </p>
+
+          <div className="nf-spec-card">
+            <div className="nf-spec-head">
+              <span>// nexfab workspace — live specs</span>
+              <span className="nf-spec-pill">PRIVATE MYSQL</span>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white">
-                  NexFab 3D AI CRM
-                </h1>
-                <Badge className="bg-sky-500/20 text-sky-300 border-sky-400/30">MySQL Edition</Badge>
+            <div className="nf-spec-row">
+              <span>Product catalog</span>
+              <span className="nf-spec-val">91 SKU · PLA / PETG / PA-CF</span>
+            </div>
+            <div className="nf-spec-row">
+              <span>Diameter tolerance</span>
+              <span className="nf-spec-val blue">1.75 ± 0.02 mm</span>
+            </div>
+            <div className="nf-spec-row">
+              <span>Mail collaboration</span>
+              <span className="nf-spec-val">15 Mailboxes · AI Thread Analysis</span>
+            </div>
+            <div className="nf-spec-row">
+              <span>Export quote engine</span>
+              <span className="nf-spec-val amber">EXW / FOB / CIF / DDP · PI</span>
+            </div>
+            <div className="nf-spec-row">
+              <span>Compliance &amp; docs</span>
+              <span className="nf-spec-val">ISO 9001 · RoHS · REACH · TDS</span>
+            </div>
+          </div>
+
+          <div className="nf-swatches-bar" aria-hidden="true">
+            <span className="nf-swatches-label">Filament Palette</span>
+            <div className="nf-swatches">
+              <i style={{ background: '#ff5a1f' }} />
+              <i style={{ background: '#ffb81c' }} />
+              <i style={{ background: '#1fb5a5' }} />
+              <i style={{ background: '#2f6bff' }} />
+              <i style={{ background: '#8b5cf6' }} />
+              <i style={{ background: '#ec4899' }} />
+              <i style={{ background: '#16181d' }} />
+              <i style={{ background: '#9aa0a6' }} />
+              <i style={{ background: '#f4f4f1' }} />
+              <i style={{ background: '#c08457' }} />
+            </div>
+          </div>
+        </div>
+
+        <div className="nf-visual-foot">
+          <span>© 2026 nexfab · Factory-Direct 3D Materials</span>
+          <span>Internal Enterprise Edition</span>
+        </div>
+      </div>
+
+      <div className="nf-login-panel">
+        <div className="nf-login-card">
+          <div className="nf-panel-badge"><i />INTERNAL SECURE WORKSPACE</div>
+          <div className="nf-panel-head">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="#0c1220" />
+              <path d="M16 2l12 7-12 7L4 9z" fill="#2f6bff" />
+              <path d="M16 16l12-7v14l-12 7z" fill="#ffb81c" opacity=".95" />
+            </svg>
+            <h2>登录 nex<b>fab</b> CRM</h2>
+          </div>
+
+          <p className="nf-panel-sub">请使用公司分配的邮箱账号和密码进入工作台。</p>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="nfLoginEmail" className="block text-[13px] font-semibold text-[#2a3347]">
+                工作账号
+              </label>
+              <input
+                id="nfLoginEmail"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@nexfab3d.com"
+                autoComplete="username"
+                className="w-full h-11 px-3.5 rounded-[10px] border border-[#cbd3e1] bg-white text-[#0c1220] text-sm outline-none transition focus:border-[#2f6bff] focus:ring-[3px] focus:ring-[#2f6bff]/15"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="nfLoginPassword" className="block text-[13px] font-semibold text-[#2a3347]">
+                登录密码
+              </label>
+              <input
+                id="nfLoginPassword"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="请输入密码"
+                autoComplete="current-password"
+                className="w-full h-11 px-3.5 rounded-[10px] border border-[#cbd3e1] bg-white text-[#0c1220] text-sm outline-none transition focus:border-[#2f6bff] focus:ring-[3px] focus:ring-[#2f6bff]/15"
+              />
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-lg border border-[#fecdd3] bg-[#fff1f2] px-3 py-2 text-xs text-[#be123c]">
+                {errorMsg}
               </div>
-              <p className="text-sm text-slate-300 mt-0.5">
-                3D 打印耗材外贸智能业务系统 · 获客 · 协同 · 快报价 · 履约复购闭环
-              </p>
-            </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full h-[45px] mt-1 rounded-[10px] bg-[#2f6bff] hover:bg-[#1d4fd8] active:translate-y-0 hover:-translate-y-px text-white font-semibold text-[15px] shadow-[0_8px_20px_rgba(47,107,255,0.26)] transition cursor-pointer disabled:opacity-60"
+            >
+              {submitting ? '正在验证登录…' : '进入工作台'}
+            </button>
+          </form>
+
+          <div className="mt-4">
+            <button
+              type="button"
+              onClick={() => setShowQuickRoles((v) => !v)}
+              className="text-xs text-[#5c667a] hover:text-[#2f6bff] transition cursor-pointer"
+            >
+              {showQuickRoles ? '收起内部快捷角色入口 ▲' : '切换内部演示角色登录 ▾'}
+            </button>
+            {showQuickRoles && (
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                {roleCards.map((card) => {
+                  const Icon = card.icon
+                  return (
+                    <button
+                      key={card.role}
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => handleQuickRole(card)}
+                      className="flex items-center gap-2 rounded-lg border border-[#e3e8f0] bg-[#f8fafc] px-2.5 py-2 text-left text-xs font-medium text-[#0c1220] hover:border-[#2f6bff] hover:bg-[#eef3ff] hover:text-[#1d4fd8] transition cursor-pointer"
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-[#2f6bff]" />
+                      <span className="truncate">{card.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
-          <div className="grid grid-cols-3 gap-3 text-center text-xs w-full md:w-auto">
-            <div className="px-3 py-2 rounded-lg bg-slate-800/80 border border-slate-700/80">
-              <div className="font-mono font-bold text-sky-400 text-base">91 SKU</div>
-              <div className="text-slate-400 mt-0.5">3D 耗材快报价</div>
-            </div>
-            <div className="px-3 py-2 rounded-lg bg-slate-800/80 border border-slate-700/80">
-              <div className="font-mono font-bold text-teal-400 text-base">15 邮箱</div>
-              <div className="text-slate-400 mt-0.5">Hostinger+Muse</div>
-            </div>
-            <div className="px-3 py-2 rounded-lg bg-slate-800/80 border border-slate-700/80">
-              <div className="font-mono font-bold text-amber-400 text-base">AI 风控</div>
-              <div className="text-slate-400 mt-0.5">审批/复购/TDS</div>
-            </div>
+
+          <div className="nf-login-foot">
+            <span>仅限 nexfab 内部授权访问</span>
+            <span className="font-mono text-xs text-[#5c667a]">nexfab CRM</span>
           </div>
         </div>
-
-        <p className="text-xs text-slate-400 mb-3 px-1">选择角色身份进入 NexFab 3D AI CRM 工作台：</p>
-
-        {/* Role Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {roleCards.map((card, i) => {
-            const Icon = card.icon
-            return (
-              <motion.div
-                key={card.role}
-                initial={false}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.5 + i * 0.1, duration: 0.4 }}
-              >
-                <Card
-                  className={cn(
-                    'cursor-pointer role-card-gradient-border crm-card-hover transition-all',
-                    card.borderColor,
-                  )}
-                  onClick={async () => {
-                    try {
-                      const res = await fetch('/api/auth', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ email: card.email, password: 'admin' }),
-                      })
-                      const data = await res.json()
-                      if (data.success && data.data) {
-                        // 记住我令牌：会话过期后静默重登用（30 天，绑定密码哈希）
-                        if (data.rememberToken) {
-                          localStorage.setItem('nexfab_remember', data.rememberToken)
-                        }
-                        onSelect(data.data)
-                      }
-                    } catch {
-                      // fallback: create a mock user
-                      const mockUser: User = {
-                        id: `mock-${card.role}`,
-                        email: card.email,
-                        name: card.label,
-                        primaryRole: card.role,
-                        department: card.role === 'finance' ? '财务部' : card.role === 'sales_manager' ? '销售部' : '总经办',
-                        tenantId: 1,
-                        passwordHash: null,
-                        avatar: null,
-                        additionalRoles: '[]',
-                        dataScope: 'global',
-                        teamId: null,
-                        permissionTemplateId: null,
-                        isActive: true,
-                        createdAt: new Date(),
-                        updatedAt: new Date(),
-                      }
-                      onSelect(mockUser)
-                    }
-                  }}
-                >
-                  <CardContent className="p-6">
-                    <div className="flex items-start gap-4">
-                      <div className={cn('p-2.5 rounded-lg shrink-0', card.color)}>
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <h3 className="font-semibold text-base mb-1">{card.label}</h3>
-                        <p className="text-sm text-muted-foreground leading-relaxed">{card.desc}</p>
-                      </div>
-                    </div>
-                    <div className="mt-4 flex items-center justify-between">
-                      <Badge variant="secondary" className="text-xs">
-                        {ROLE_LABELS[card.role as keyof typeof ROLE_LABELS] || card.role}
-                      </Badge>
-                      <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-emerald-600 transition-colors" />
-                    </div>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            )
-          })}
-        </div>
-
-        {/* Footer */}
-        <motion.p
-          className="text-center text-xs text-muted-foreground mt-8"
-          initial={false}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1.1 }}
-        >
-          NexFab AI CRM — Powered by AI · 智能外贸客户关系管理
-        </motion.p>
-      </motion.div>
-    </div>
+      </div>
+    </section>
   )
 }
 

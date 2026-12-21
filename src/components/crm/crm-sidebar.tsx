@@ -51,11 +51,11 @@ const MODULE_BADGE_QUERY: Partial<Record<ModuleKey, string>> = {
 }
 
 const avatarColors: Record<string, string> = {
-  super_admin: 'bg-emerald-600 text-white',
-  management: 'bg-amber-600 text-white',
-  sales_manager: 'bg-teal-600 text-white',
-  sales: 'bg-emerald-500 text-white',
-  finance: 'bg-rose-500 text-white',
+  super_admin: 'bg-[#2f6bff] text-white',
+  management: 'bg-[#ffb81c] text-[#0c1220]',
+  sales_manager: 'bg-[#1d4fd8] text-white',
+  sales: 'bg-[#0e7490] text-white',
+  finance: 'bg-[#be123c] text-white',
 }
 
 export function CRMSidebar() {
@@ -106,20 +106,25 @@ export function CRMSidebar() {
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="p-4 sidebar-gradient-header">
+      <SidebarHeader className="p-4 border-b border-white/10">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm">
-            <Zap className="h-5 w-5" />
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+            <svg viewBox="0 0 32 32" className="h-8 w-8 drop-shadow-[0_4px_12px_rgba(47,107,255,0.35)]" aria-hidden="true">
+              <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="#0c1220" />
+              <path d="M16 2l12 7-12 7L4 9z" fill="#2f6bff" />
+              <path d="M16 16l12-7v14l-12 7z" fill="#ffb81c" opacity=".95" />
+            </svg>
           </div>
           {state === 'expanded' && (
             <div className="flex min-w-0 flex-col">
-              <span className="truncate text-sm font-bold">NexFab AI</span>
-              <span className="truncate text-[11px] text-muted-foreground">外贸智能 CRM</span>
+              <span className="truncate text-[15px] font-extrabold tracking-tight text-white">
+                nex<b className="font-extrabold text-[#6f9bff]">fab</b> CRM
+              </span>
+              <span className="truncate text-[11px] text-[#8ea0c4]">外贸客户与核价中台</span>
             </div>
           )}
         </div>
       </SidebarHeader>
-      <SidebarSeparator />
 
       <SidebarContent>
         <SidebarGroup className="py-2">
@@ -140,32 +145,44 @@ export function CRMSidebar() {
                         <SidebarMenuButton
                           tooltip={module.label}
                           isActive={isActive}
-                          className={cn('transition-all', isActive && 'font-medium')}
-                          style={isActive ? { backgroundColor: `${phaseColor}1F`, color: phaseColor } : undefined}
+                          className={cn(
+                            'transition-all text-[#b7c4dd] hover:bg-[#162036] hover:text-white',
+                            isActive && 'font-semibold bg-[#2f6bff]/20 text-[#8ab4ff] ring-1 ring-[#6f9bff]/30'
+                          )}
                         >
-                          <Icon className="size-4" style={{ color: phaseColor }} />
+                          <Icon className={cn('size-4', isActive ? 'text-[#6f9bff]' : 'text-[#7f8db0]')} />
                           <span>{module.label}</span>
                           {badgeQuery && <SidebarBadgeCount query={badgeQuery} />}
-                          {state === 'expanded' && (isExpanded ? <ChevronDown className="ml-1 size-4" /> : <ChevronRight className="ml-1 size-4" />)}
+                          {state === 'expanded' && (isExpanded ? <ChevronDown className="ml-1 size-4 text-[#7f8db0]" /> : <ChevronRight className="ml-1 size-4 text-[#7f8db0]" />)}
                         </SidebarMenuButton>
                       </CollapsibleTrigger>
                       <CollapsibleContent>
-                        <SidebarMenuSub>
-                          {items.map((item) => (
+                        <SidebarMenuSub className="border-white/10">
+                          {items.map((item) => {
+                            const subActive = isActive && (currentSubView ? currentSubView === item.key : item.key === items[0]?.key)
+                            return (
                             <SidebarMenuSubItem key={item.key}>
-                              <SidebarMenuSubButton asChild isActive={isActive && (currentSubView ? currentSubView === item.key : item.key === items[0]?.key)}>
+                              <SidebarMenuSubButton
+                                asChild
+                                isActive={subActive}
+                                className={cn(
+                                  'text-[#9fb0cf] hover:bg-[#162036] hover:text-white',
+                                  subActive && 'bg-[#2f6bff]/15 text-[#8ab4ff] font-medium'
+                                )}
+                              >
                                 <button type="button" onClick={() => selectSubItem(module.key, item.key)}>
                                   <span>{item.label}</span>
                                   {item.ai && (
-                                    <span className="ml-1 rounded bg-purple-100 px-1 text-[9px] font-medium leading-tight text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">AI</span>
+                                    <span className="ml-1 rounded bg-[#2f6bff]/20 px-1 text-[9px] font-semibold leading-tight text-[#8ab4ff] border border-[#6f9bff]/30">AI</span>
                                   )}
                                   {item.demo && (
-                                    <span className="ml-1 rounded bg-amber-100 px-1 text-[9px] font-medium leading-tight text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">▶</span>
+                                    <span className="ml-1 rounded bg-[#ffb81c]/15 px-1 text-[9px] font-medium leading-tight text-[#ffb81c]">▶</span>
                                   )}
                                 </button>
                               </SidebarMenuSubButton>
                             </SidebarMenuSubItem>
-                          ))}
+                            )
+                          })}
                         </SidebarMenuSub>
                       </CollapsibleContent>
                     </SidebarMenuItem>
@@ -237,5 +254,5 @@ function SidebarBadgeCount({ query }: { query: string }) {
   })
   const count = data?.total || 0
   if (count === 0) return null
-  return <span className="ml-auto min-w-[20px] rounded-full bg-emerald-100 px-1.5 py-0.5 text-center text-[10px] font-medium text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">{count > 99 ? '99+' : count}</span>
+  return <span className="ml-auto min-w-[20px] rounded-full bg-[#2f6bff]/25 px-1.5 py-0.5 text-center text-[10px] font-semibold text-[#b7ceff]">{count > 99 ? '99+' : count}</span>
 }

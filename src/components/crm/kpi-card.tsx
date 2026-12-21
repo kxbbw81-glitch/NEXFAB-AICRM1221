@@ -24,19 +24,19 @@ const variantClasses: Record<string, string> = {
 }
 
 const iconColorClasses: Record<string, string> = {
-  emerald: 'text-emerald-600 dark:text-emerald-400',
-  amber: 'text-amber-600 dark:text-amber-400',
-  rose: 'text-rose-600 dark:text-rose-400',
-  sky: 'text-sky-600 dark:text-sky-400',
-  violet: 'text-violet-600 dark:text-violet-400',
+  emerald: 'bg-[#eef3ff] text-[#2f6bff] dark:bg-[#2f6bff]/20 dark:text-[#8ab4ff]',
+  amber: 'bg-[#fff7e0] text-[#b45309] dark:bg-[#ffb81c]/15 dark:text-[#ffb81c]',
+  rose: 'bg-[#fdecee] text-[#be123c] dark:bg-[#be123c]/20 dark:text-[#fb7185]',
+  sky: 'bg-[#e6f4f8] text-[#0e7490] dark:bg-[#0e7490]/20 dark:text-[#38bdf8]',
+  violet: 'bg-[#eef3ff] text-[#1d4fd8] dark:bg-[#1d4fd8]/25 dark:text-[#8ab4ff]',
 }
 
 const borderGradientMap: Record<string, string> = {
-  emerald: 'kpi-border-emerald',
-  amber: 'kpi-border-amber',
-  rose: 'kpi-border-rose',
-  sky: 'kpi-border-sky',
-  violet: 'kpi-border-violet',
+  emerald: 'shadow-xs',
+  amber: 'shadow-xs',
+  rose: 'shadow-xs',
+  sky: 'shadow-xs',
+  violet: 'shadow-xs',
 }
 
 export function KPICard({

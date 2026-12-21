@@ -14,12 +14,12 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "NexFab AI CRM - 外贸智能客户管理系统",
-  description: "NexFab AI Foreign Trade CRM - 智能外贸客户关系管理系统，助力企业高效管理客户、询盘、报价与订单",
-  keywords: ["NexFab", "AI CRM", "外贸", "客户管理", "Foreign Trade", "CRM"],
-  authors: [{ name: "NexFab Team" }],
+  title: "nexfab CRM · 外贸客户与报价协同系统",
+  description: "nexfab 内部外贸增长与核价协同中台 —— 91-SKU 3D 耗材快速报价、15 邮箱 AI 协同、WhatsApp 沟通与全球订单履约",
+  keywords: ["nexfab", "NexFab", "3D Filament", "AI CRM", "外贸", "客户管理", "Foreign Trade", "CRM"],
+  authors: [{ name: "nexfab" }],
   icons: {
-    icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",
+    icon: "/favicon.svg",
   },
 };
 

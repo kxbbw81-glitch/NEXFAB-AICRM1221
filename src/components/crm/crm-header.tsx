@@ -29,7 +29,7 @@ export function CRMHeader() {
   const moduleLabel = navigationModule?.label || MODULE_LABELS[currentModule] || currentModule
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-4 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 px-4 lg:px-6">
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-4 border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85 px-4 lg:px-6">
       <SidebarTrigger className="-ml-1" />
       <Separator orientation="vertical" className="h-6" />
 
@@ -37,13 +37,13 @@ export function CRMHeader() {
         <BreadcrumbList>
           <BreadcrumbItem>
             <BreadcrumbLink
-              className="text-muted-foreground breadcrumb-link"
+              className="cursor-pointer font-semibold tracking-tight text-foreground breadcrumb-link"
               onClick={(e) => {
                 e.preventDefault()
                 setModule('workbench')
               }}
             >
-              NexFab CRM
+              nex<span className="text-[#2f6bff]">fab</span> CRM
             </BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator />
