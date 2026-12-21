@@ -4,12 +4,12 @@
 #repurchase,
 #quote-governance,
 #tds-qa {
-  padding: 18px 22px 30px;
-  max-width: 1960px;
-  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 0 24px;
 }
 
-.p0-wrap { display: grid; gap: 14px; }
+.p0-wrap { width: 100%; display: grid; gap: 14px; }
 
 .p0-topbar {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap;

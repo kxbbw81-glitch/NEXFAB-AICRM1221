@@ -1,6 +1,6 @@
 /* === CUSTOM: Muse Mail Collaboration & Customer Analysis Styles === */
-#muse-mail { padding: 18px 22px 30px; max-width: 1960px; margin: 0 auto; }
-#muse-mail .mm-wrap { display: grid; gap: 14px; }
+#muse-mail { width: 100%; box-sizing: border-box; padding: 4px 0 24px; }
+#muse-mail .mm-wrap { width: 100%; display: grid; gap: 14px; }
 #muse-mail .mm-topbar {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap;
   padding-bottom: 12px; border-bottom: 1px solid var(--line, #e2e8f0);

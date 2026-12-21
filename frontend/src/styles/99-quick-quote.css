@@ -1,6 +1,6 @@
 /* === CUSTOM: Quick Quote Workbench Styles === */
-#quick-quote { padding: 20px 24px 36px; max-width: 1960px; margin: 0 auto; }
-#quick-quote .qq-wrap { display: grid; gap: 14px; }
+#quick-quote { width: 100%; box-sizing: border-box; padding: 4px 0 24px; }
+#quick-quote .qq-wrap { width: 100%; display: grid; gap: 14px; }
 #quick-quote .qq-topbar {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
   padding-bottom: 12px; border-bottom: 1px solid var(--line, #e2e8f0);

@@ -666,10 +666,9 @@
 
 /* 待办清单独立视图 (#followup-checklist) */
 #followup-checklist {
-  padding: 18px 22px 32px;
   width: 100%;
-  max-width: 1960px;
-  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 4px 0 24px;
 }
 
 .nf-cl-wrap { display: grid; gap: 14px; }
