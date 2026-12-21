@@ -155,17 +155,21 @@ try {
     throw "Health check failed on $healthUrl after 40 seconds."
   }
 
-  # Ensure FRPC public domain (crm.shaoyuai.cn) points back to GoodJobCRM BackendPort (4188)
+  # Ensure FRPC public domain (crm.shaoyuai.cn) points back to GoodJobCRM BackendPort (4188) without UTF-8 BOM
   $frpcToml = Join-Path $ServerRoot "frp\frpc.toml"
   if (Test-Path $frpcToml) {
-    $frpcText = Get-Content -Path $frpcToml -Raw -Encoding UTF8
-    if ($frpcText -match 'localPort\s*=\s*3000') {
-      Write-Log "Switching frpc.toml localPort from 3000 back to $BackendPort (backing up first)..."
+    $rawFrpc = [System.IO.File]::ReadAllText($frpcToml, [System.Text.Encoding]::UTF8)
+    $cleanFrpc = $rawFrpc.TrimStart([char]0xFEFF)
+    $needsWrite = ($rawFrpc.Length -ne $cleanFrpc.Length) -or ($cleanFrpc -match 'localPort\s*=\s*3000')
+    if ($needsWrite) {
+      Write-Log "Fixing frpc.toml (UTF-8 no-BOM & localPort=$BackendPort)..."
       Copy-Item -Path $frpcToml -Destination "$frpcToml.bak.$ts" -Force
-      $updatedFrpc = $frpcText -replace 'localPort\s*=\s*3000', "localPort = $BackendPort"
-      Set-Content -Path $frpcToml -Value $updatedFrpc -Encoding UTF8
+      $updatedFrpc = $cleanFrpc -replace 'localPort\s*=\s*3000', "localPort = $BackendPort"
+      $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+      [System.IO.File]::WriteAllText($frpcToml, $updatedFrpc, $utf8NoBom)
       Restart-Service -Name "GoodJobFrpc" -Force -ErrorAction SilentlyContinue
-      Write-Log "GoodJobFrpc restarted -> public domain now routes to GoodJobCRM ($BackendPort)."
+      Start-Sleep -Seconds 2
+      Write-Log "GoodJobFrpc restarted (status: $((Get-Service -Name 'GoodJobFrpc' -ErrorAction SilentlyContinue).Status))."
     }
   }
 
