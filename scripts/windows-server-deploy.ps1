@@ -68,6 +68,7 @@ Start-Sleep -Seconds 2
 Write-Log "Step 3/5: Syncing standalone bundle & Hostinger workers to $appDir..."
 robocopy (Join-Path $SourceDir ".next\standalone") $appDir /MIR /NFL /NDL /NJH /NJS /XF ".env" | Out-Null
 if ($LASTEXITCODE -gt 7) { throw "robocopy standalone failed with code $LASTEXITCODE" }
+$global:LASTEXITCODE = 0
 
 $workersDest = Join-Path $ServerRoot "workers"
 New-Item -ItemType Directory -Force -Path $workersDest | Out-Null
@@ -75,13 +76,17 @@ if (Test-Path (Join-Path $SourceDir "workers")) {
   Copy-Item -Path (Join-Path $SourceDir "workers\*") -Destination $workersDest -Recurse -Force
 }
 
-# 4. Restart service
+# 4. Restart service & ensure FRPC tunnel stays online
 Write-Log "Step 4/5: Starting $ServiceName..."
 $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if ($null -ne $svc) {
   Start-Service -Name $ServiceName
 } else {
   Write-Log "WARNING: Windows service '$ServiceName' not registered yet. Run server via: node $appDir\server.js"
+}
+$frpc = Get-Service -Name "GoodJobFrpc" -ErrorAction SilentlyContinue
+if ($null -ne $frpc -and $frpc.Status -ne "Running") {
+  Start-Service -Name "GoodJobFrpc" -ErrorAction SilentlyContinue
 }
 
 # 5. Healthcheck
