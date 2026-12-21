@@ -33,19 +33,32 @@ const IMAP_HOST_RULES: Array<[RegExp, string]> = [
   [/^smtp\.yahoo\.com$/i, "imap.mail.yahoo.com"],
   [/^smtp\.yandex\.com$/i, "imap.yandex.com"],
   [/^smtp\.zoho\.com$/i, "imap.zoho.com"],
-  [/^smtp\.zoho\.eu$/i, "imap.zoho.eu"]
+  [/^smtp\.zoho\.eu$/i, "imap.zoho.eu"],
+  // === CUSTOM START: nexfab-hostinger ===
+  [/^smtp\.hostinger\.com$/i, "imap.hostinger.com"]
+  // === CUSTOM END: nexfab-hostinger ===
 ];
 
 export function deriveImapHost(smtpHost: string, smtpUser = ""): string {
   const host = (smtpHost || "").trim().toLowerCase();
-  if (!host) return "";
+  const userEmail = (smtpUser || "").trim().toLowerCase();
+  if (!host) {
+    // === CUSTOM START: nexfab-hostinger ===
+    if (userEmail.endsWith("@nexfab3d.com") || userEmail.endsWith("@shop.nexfab3d.com")) {
+      return "imap.hostinger.com";
+    }
+    // === CUSTOM END: nexfab-hostinger ===
+    return "";
+  }
   for (const [pattern, target] of IMAP_HOST_RULES) {
     if (pattern.test(host)) return target;
   }
   if (host.startsWith("smtp.")) return `imap.${host.slice(5)}`;
   // 企业邮箱常见写法：mail.company.com（SMTP/IMAP 同主机）
   if (host.startsWith("mail.") || host.startsWith("imap.")) return host.replace(/^smtp\./, "imap.");
-  void smtpUser;
+  if (userEmail.endsWith("@nexfab3d.com") || userEmail.endsWith("@shop.nexfab3d.com")) {
+    return "imap.hostinger.com";
+  }
   return "";
 }
 

@@ -177,7 +177,7 @@ export class MailCenterSyncService {
     const mailboxId = String(row.id || "");
     const mailboxEmail = normalizeAddress(String(row.email || ""));
     const smtpHost = String(row.smtp_host || "");
-    const imapHost = String(row.imap_host || "").trim() || deriveImapHost(smtpHost);
+    const imapHost = String(row.imap_host || "").trim() || deriveImapHost(smtpHost, mailboxEmail || String(row.imap_user || row.smtp_user || ""));
     const imapUser = String(row.imap_user || "").trim() || String(row.smtp_user || "").trim();
     const imapPort = Number(row.imap_port || 993) || 993;
     if (!imapHost) throw new Error("无法确定 IMAP 服务器，请在账号里填写 IMAP 主机");
@@ -490,7 +490,7 @@ export class MailCenterSyncService {
     );
     const row = (rows as Array<Record<string, unknown>>)[0];
     if (!row) throw new Error("邮箱不存在");
-    const imapHost = String(row.imap_host || "").trim() || deriveImapHost(String(row.smtp_host || ""));
+    const imapHost = String(row.imap_host || "").trim() || deriveImapHost(String(row.smtp_host || ""), String(row.email || row.imap_user || row.smtp_user || ""));
     if (!imapHost) throw new Error("无法确定 IMAP 服务器");
     const password = await this.resolvePassword(id, String(row.team_id || ""));
     if (!password) throw new Error("IMAP 授权码为空");
