@@ -4,6 +4,7 @@
  * 自动提炼客户意向/需求/Muse 已承诺事项，并支持一键人工接管刹车。
  */
 import { activateNavView, openModal, state } from "../prototype-api";
+import { prefillQuickQuoteFromMail } from "./quick-quote";
 import { escapeHtml, qs } from "./shared";
 import { api, toast } from "./ui";
 
@@ -1025,7 +1026,18 @@ function bindMuseEvents() {
   });
 
   qs<HTMLButtonElement>("#mmGoQuoteBtn")?.addEventListener("click", () => {
-    activateNavView("quick-quote");
+    if (mmState.activeThread) {
+      prefillQuickQuoteFromMail({
+        company: mmState.activeThread.company,
+        contact: mmState.activeThread.customerName,
+        email: mmState.activeThread.customerEmail,
+        country: mmState.activeThread.country,
+        customerId: mmState.activeThread.customerId,
+        leadId: mmState.activeThread.leadId
+      });
+    } else {
+      activateNavView("quick-quote");
+    }
   });
 
   qs<HTMLButtonElement>("#mmSendRealReplyBtn")?.addEventListener("click", async () => {

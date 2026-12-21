@@ -1048,7 +1048,13 @@ export function registerTradeDocumentsRoutes(app: Express) {
       }],
       sendRecords: [],
       updatedAt: new Date().toISOString(),
-      items: source.items.map((item, index) => ({ ...item, id: `tdi_${Date.now()}_${index}` }))
+      // === CUSTOM START: pl-filter-shipping ===
+      // 装箱单（PL）与唛头只保留实际货品明细，自动过滤 PI/报价单里的运费杂项行
+      items: (type === "PL" || type === "MARKS"
+        ? source.items.filter((item) => item.lineType !== "shipping_cost")
+        : source.items
+      ).map((item, index) => ({ ...item, id: `tdi_${Date.now()}_${index}` }))
+      // === CUSTOM END: pl-filter-shipping ===
     };
     store.tradeDocuments.unshift(document);
     await store.persist();

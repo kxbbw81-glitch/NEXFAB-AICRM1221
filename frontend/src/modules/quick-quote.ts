@@ -2308,6 +2308,45 @@ function renderCatalogPickerArea() {
   qs<HTMLButtonElement>("#qqJumpProductsBtn", host)?.addEventListener("click", () => activateNavView("products"));
 }
 
+export function prefillQuickQuoteFromMail(payload: {
+  company?: string;
+  contact?: string;
+  email?: string;
+  country?: string;
+  customerId?: string;
+  leadId?: string;
+}) {
+  const emailLower = String(payload.email || "").trim().toLowerCase();
+  const matchedCustomer =
+    (payload.customerId ? state.customers.find((c) => c.id === payload.customerId) : undefined) ||
+    (emailLower ? state.customers.find((c) => (c.email || "").trim().toLowerCase() === emailLower) : undefined);
+  const matchedLead =
+    (payload.leadId ? state.leads.find((l) => l.id === payload.leadId) : undefined) ||
+    (emailLower ? state.leads.find((l) => !l.deletedAt && (l.email || "").trim().toLowerCase() === emailLower) : undefined);
+
+  qqState.customer.crmCustomerId = matchedCustomer?.id || payload.customerId || "";
+  qqState.customer.crmLeadId = matchedLead?.id || payload.leadId || "";
+  qqState.customer.company = String(payload.company || matchedCustomer?.company || matchedLead?.company || "").trim();
+  qqState.customer.contact = String(payload.contact || matchedCustomer?.contact || matchedLead?.contact || "").trim();
+  qqState.customer.email = String(payload.email || matchedCustomer?.email || matchedLead?.email || "").trim();
+  qqState.customer.phone = String(matchedCustomer?.phone || matchedLead?.phone || "").trim();
+
+  const rawCountry = String(payload.country || matchedCustomer?.country || matchedLead?.country || "").trim().toLowerCase();
+  if (rawCountry) {
+    const foundCountry = QQ_COUNTRIES.find(
+      (c) =>
+        c.code.toLowerCase() === rawCountry ||
+        c.name.toLowerCase().includes(rawCountry) ||
+        (c.port || "").toLowerCase().includes(rawCountry)
+    );
+    if (foundCountry) qqState.countryCode = foundCountry.code;
+  }
+
+  activateNavView("quick-quote");
+  renderQuickQuote();
+  toast(`已带入客户「${qqState.customer.company || qqState.customer.email}」到快速报价台`, "ok");
+}
+
 export function renderQuickQuote() {
   const root = qs<HTMLElement>("#quick-quote");
   if (!root) return;
