@@ -153,6 +153,20 @@ try {
     throw "Health check failed on $healthUrl after 40 seconds."
   }
 
+  # Ensure FRPC public domain (crm.shaoyuai.cn) points back to GoodJobCRM BackendPort (4188)
+  $frpcToml = Join-Path $ServerRoot "frp\frpc.toml"
+  if (Test-Path $frpcToml) {
+    $frpcText = Get-Content -Path $frpcToml -Raw -Encoding UTF8
+    if ($frpcText -match 'localPort\s*=\s*3000') {
+      Write-Log "Switching frpc.toml localPort from 3000 back to $BackendPort (backing up first)..."
+      Copy-Item -Path $frpcToml -Destination "$frpcToml.bak.$ts" -Force
+      $updatedFrpc = $frpcText -replace 'localPort\s*=\s*3000', "localPort = $BackendPort"
+      Set-Content -Path $frpcToml -Value $updatedFrpc -Encoding UTF8
+      Restart-Service -Name "GoodJobFrpc" -Force -ErrorAction SilentlyContinue
+      Write-Log "GoodJobFrpc restarted -> public domain now routes to GoodJobCRM ($BackendPort)."
+    }
+  }
+
   Write-Log "Health check passed! Cleaning up older rollback snapshots (keeping latest 2)..."
   Get-ChildItem -Path $ServerRoot -Directory -Filter "app.prev.*" |
     Sort-Object LastWriteTime -Descending |
