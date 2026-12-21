@@ -29,7 +29,15 @@ export default defineConfig({
       },
       "/api": {
         target: process.env.VITE_API_TARGET || "http://127.0.0.1:4190",
-        changeOrigin: true
+        changeOrigin: true,
+        configure: (proxy) => {
+          proxy.on("proxyReq", (proxyReq) => {
+            if (process.env.VITE_PROXY_ORIGIN) {
+              proxyReq.setHeader("origin", process.env.VITE_PROXY_ORIGIN);
+              proxyReq.setHeader("referer", `${process.env.VITE_PROXY_ORIGIN}/`);
+            }
+          });
+        }
       }
     }
   }

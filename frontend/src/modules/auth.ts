@@ -294,7 +294,7 @@ export const viewPermissionRequirements: Record<string, string> = {
   "quick-quote": "document.read",
   "muse-mail": "communication.read",
   "morning-brief": "customer.read",
-  "followup-checklist": "todo.read",
+  "followup-checklist": "workspace.dashboard.read",
   samples: "customer.read",
   repurchase: "customer.read",
   "quote-governance": "document.read",

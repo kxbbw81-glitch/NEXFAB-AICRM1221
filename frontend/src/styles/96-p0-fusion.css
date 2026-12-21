@@ -114,7 +114,17 @@
 .p0-alert-item.warning { border-left-color: #d97706; background: #fffbeb; }
 .p0-alert-item.info { border-left-color: #2563eb; background: #eff6ff; }
 .p0-alert-item b { font-size: 13px; color: var(--ink, #0f172a); display: block; margin-bottom: 2px; }
-.p0-alert-item p { font-size: 12px; color: var(--muted, #475569); margin: 0; }
+.p0-alert-item p {
+  font-size: 12px;
+  color: var(--muted, #475569);
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.p0-alert-item > div { min-width: 0; flex: 1; }
+.p0-alert-item .btn { flex-shrink: 0; white-space: nowrap; }
 
 .p0-pipeline-rows { display: grid; gap: 10px; }
 .p0-pipe-row { display: grid; gap: 4px; }
