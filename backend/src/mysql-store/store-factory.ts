@@ -298,9 +298,21 @@ export async function createMysqlStore(
           item.tiersNoTax?.length ? JSON.stringify(item.tiersNoTax) : null,
           item.tiersTax?.length ? JSON.stringify(item.tiersTax) : null,
           item.moq ?? null, item.certifications || "",
+          JSON.stringify({
+            supplierName: item.supplierName || "",
+            backupSupplierName: item.backupSupplierName || "",
+            leadTimeDays: item.leadTimeDays ?? null,
+            filamentDiameter: item.filamentDiameter || "",
+            spoolWeight: item.spoolWeight || "",
+            nozzleTemp: item.nozzleTemp || "",
+            bedTemp: item.bedTemp || "",
+            dryingTemp: item.dryingTemp || "",
+            tdsUrl: item.tdsUrl || "",
+            msdsUrl: item.msdsUrl || ""
+          }),
           item.ownerId, item.teamId, mysqlDate(item.updatedAt)
         ],
-        "(id,name_zh,name_en,model,category,unit,price,currency,hs_code,description_zh,description_en,tags,image_url,sku,material,color,size_spec,net_weight,pack_weight,pack_length,pack_width,pack_height,units_per_carton,cost_price,cost_currency,tiers_no_tax,tiers_tax,moq,certifications,owner_id,team_id,updated_at)"
+        "(id,name_zh,name_en,model,category,unit,price,currency,hs_code,description_zh,description_en,tags,image_url,sku,material,color,size_spec,net_weight,pack_weight,pack_length,pack_width,pack_height,units_per_carton,cost_price,cost_currency,tiers_no_tax,tiers_tax,moq,certifications,extra_specs,owner_id,team_id,updated_at)"
       );
       await connection.commit();
     } catch (err) {

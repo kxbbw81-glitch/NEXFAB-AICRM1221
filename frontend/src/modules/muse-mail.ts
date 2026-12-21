@@ -3,7 +3,7 @@
  * 独立外挂模块：打破 Muse 自动回信暗箱，按客户串联 1~N 封往来邮件，
  * 自动提炼客户意向/需求/Muse 已承诺事项，并支持一键人工接管刹车。
  */
-import { activateNavView, openModal } from "../prototype-api";
+import { activateNavView, openModal, state } from "../prototype-api";
 import { escapeHtml, qs } from "./shared";
 import { api, toast } from "./ui";
 
@@ -688,8 +688,8 @@ function renderPanelHtml() {
                     <span style="color:var(--muted,#64748b);">${escapeHtml(fmtTime(m.sentAt))}</span>
                   </div>
                   ${m.museRuleName || m.museDecision ? `
-                    <div class="mm-msg-rule">
-                      <strong>Muse 规则透明记录：</strong>${escapeHtml(m.museRuleName || "默认规则")}${m.museDecision ? ` — ${escapeHtml(m.museDecision)}` : ""}
+                    <div class="mm-msg-rule" ${String(m.museRuleName || "").includes("代回") ? `style="background:#fffbeb;border-left:3px solid #f59e0b;color:#92400e;"` : ""}>
+                      <strong>${String(m.museRuleName || "").includes("代回") ? "🤝 同事代回审计记录：" : "Muse 规则透明记录："}</strong>${escapeHtml(m.museRuleName || "默认规则")}${m.museDecision ? ` — ${escapeHtml(m.museDecision)}` : ""}
                     </div>
                   ` : ""}
                   <div class="mm-msg-subject">${escapeHtml(m.subject)}</div>
@@ -698,6 +698,12 @@ function renderPanelHtml() {
               `).join("")}
             </div>
             <div class="mm-composer">
+              ${state.user && activeThread.ownerId && activeThread.ownerId !== state.user.id ? `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;font-size:12px;">
+                  <span>🤝 <strong>同事代班协同模式</strong>：该客户原归属 <strong>${escapeHtml(activeThread.ownerName || activeThread.ownerId)}</strong>，您回复后后台将自动记录代回人与时间轴留痕</span>
+                  <input type="text" id="mmSubstituteReason" style="height:26px;min-width:190px;font-size:11.5px;padding:0 8px;border:1px solid #f59e0b;border-radius:6px;background:#fff;" placeholder="代回原因（选填，如：同事休息）" />
+                </div>
+              ` : ""}
               ${mmState.activeOutbox.length ? `
                 <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11.5px;">
                   ${mmState.activeOutbox.slice(0, 3).map((ob) => {
@@ -971,8 +977,10 @@ function bindMuseEvents() {
     if (!mmState.activeThread || mmState.sendingReply) return;
     const input = qs<HTMLTextAreaElement>("#mmNoteInput");
     const subjEl = qs<HTMLInputElement>("#mmReplySubject");
+    const subReasonEl = qs<HTMLInputElement>("#mmSubstituteReason");
     const bodyText = input?.value.trim() || "";
     const subject = subjEl?.value.trim() || "";
+    const substituteReason = subReasonEl?.value.trim() || "";
     if (!bodyText) {
       toast("请先输入要发送给客户的邮件正文");
       return;
@@ -980,17 +988,19 @@ function bindMuseEvents() {
     mmState.sendingReply = true;
     renderPanelHtml();
     try {
-      const res = await api<{ thread: MuseMailThread; messages: MuseMailMessage[]; outbox: MuseMailOutboxItem[] }>(
+      const res = await api<{ thread: MuseMailThread; messages: MuseMailMessage[]; outbox: MuseMailOutboxItem[]; isSubstitute?: boolean; ownerName?: string }>(
         `/api/muse-mail/threads/${encodeURIComponent(mmState.activeThread.id)}/reply`,
         {
           method: "POST",
-          body: JSON.stringify({ subject, bodyText, mailbox: mmState.activeThread.mailbox })
+          body: JSON.stringify({ subject, bodyText, mailbox: mmState.activeThread.mailbox, substituteReason })
         }
       );
       mmState.activeThread = res.thread;
       mmState.activeMessages = res.messages;
       mmState.activeOutbox = res.outbox || [];
-      toast("已加入 Hostinger 发信队列，约 20 秒内自动投递给客户");
+      toast(res.isSubstitute
+        ? `已代 ${res.ownerName || "同事"} 发起回复并记录后台代回审计，约 20 秒内投递`
+        : "已加入 Hostinger 发信队列，约 20 秒内自动投递给客户");
     } catch (err) {
       toast(err instanceof Error ? err.message : "发送邮件失败");
     } finally {

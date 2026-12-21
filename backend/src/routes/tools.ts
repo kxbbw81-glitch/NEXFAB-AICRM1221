@@ -848,7 +848,17 @@ export function registerToolsRoutes(app: Express) {
       tiersNoTax: z.array(z.number().min(0)).max(20).nullable().optional(),
       tiersTax: z.array(z.number().min(0)).max(20).nullable().optional(),
       moq: z.number().int().min(0).max(10000000).nullable().optional(),
-      certifications: z.string().max(200).optional()
+      certifications: z.string().max(200).optional(),
+      supplierName: z.string().max(120).optional(),
+      backupSupplierName: z.string().max(120).optional(),
+      leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
+      filamentDiameter: z.string().max(60).optional(),
+      spoolWeight: z.string().max(60).optional(),
+      nozzleTemp: z.string().max(60).optional(),
+      bedTemp: z.string().max(60).optional(),
+      dryingTemp: z.string().max(80).optional(),
+      tdsUrl: z.string().max(512).optional(),
+      msdsUrl: z.string().max(512).optional()
     });
     let body;
     try {
@@ -882,7 +892,7 @@ export function registerToolsRoutes(app: Express) {
     // 规格与包装按「传了才写」合并：Object.assign 会把显式 undefined 一起盖上去，
     // 写成 `packWeight: body.packWeight` 等于「没传就清空」，对只改单个字段的调用方是灾难。
     const specPatch: Record<string, string | number | number[] | undefined> = {};
-    for (const key of ["sku", "material", "color", "sizeSpec", "netWeight", "packLength", "packWidth", "packHeight", "packWeight", "unitsPerCarton", "costPrice", "costCurrency", "tiersNoTax", "tiersTax", "moq", "certifications"] as const) {
+    for (const key of ["sku", "material", "color", "sizeSpec", "netWeight", "packLength", "packWidth", "packHeight", "packWeight", "unitsPerCarton", "costPrice", "costCurrency", "tiersNoTax", "tiersTax", "moq", "certifications", "supplierName", "backupSupplierName", "leadTimeDays", "filamentDiameter", "spoolWeight", "nozzleTemp", "bedTemp", "dryingTemp", "tdsUrl", "msdsUrl"] as const) {
       const value = body[key];
       if (value === undefined) continue;
       // 显式传 null = 用户清空了这一项，要写成 undefined 把老值抹掉

@@ -51,6 +51,26 @@ export interface Product {
   moq?: number;
   /** 认证与合规标识（如 ROHS / PAHS / SVHC / CE）。 */
   certifications?: string;
+  /** 主供应商名称/编码。 */
+  supplierName?: string;
+  /** 备选供应商名称/编码。 */
+  backupSupplierName?: string;
+  /** 生产交期（天）。 */
+  leadTimeDays?: number;
+  /** 3D 耗材线径（如 1.75mm / 2.85mm）。 */
+  filamentDiameter?: string;
+  /** 卷重规格（如 1kg / 2.5kg / 5kg）。 */
+  spoolWeight?: string;
+  /** 推荐喷嘴温度（如 190-220℃）。 */
+  nozzleTemp?: string;
+  /** 推荐热床温度（如 50-60℃）。 */
+  bedTemp?: string;
+  /** 推荐烘干参数（如 50℃ / 4-6h）。 */
+  dryingTemp?: string;
+  /** TDS 物性表链接。 */
+  tdsUrl?: string;
+  /** MSDS / RoHS / REACH 资料链接。 */
+  msdsUrl?: string;
   // === CUSTOM END: export-pricing ===
   ownerId: string;
   teamId: string;

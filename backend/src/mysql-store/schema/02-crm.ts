@@ -186,6 +186,7 @@ export async function ensureSchemaPart2(pool: mysql.Pool) {
       tiers_tax JSON NULL,
       moq INT NULL,
       certifications VARCHAR(200) NOT NULL DEFAULT '',
+      extra_specs JSON NULL,
       owner_id VARCHAR(64) NOT NULL,
       team_id VARCHAR(64) NOT NULL,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -209,6 +210,7 @@ export async function ensureSchemaPart2(pool: mysql.Pool) {
   await ensureColumn(pool, "products", "tiers_tax", "JSON NULL");
   await ensureColumn(pool, "products", "moq", "INT NULL");
   await ensureColumn(pool, "products", "certifications", "VARCHAR(200) NOT NULL DEFAULT ''");
+  await ensureColumn(pool, "products", "extra_specs", "JSON NULL");
   await ensureQuickQuoteSchema(pool);
   await ensureMuseMailSchema(pool);
   await ensureSamplesSchema(pool);

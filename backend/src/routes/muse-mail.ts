@@ -109,6 +109,8 @@ function canUserSeeThread(user: User, thread: MuseMailThread): boolean {
     return user.role === "super_admin" || !thread.teamId || thread.teamId === user.teamId;
   }
   if (thread.ownerId && thread.ownerId === user.id) return true;
+  // === CUSTOM(nexfab v5.3.1-nf.6): 同团队同事甲休息时，同事乙可查看并代回同一客户邮件（后台完整记录代回审计留痕） ===
+  if (!thread.teamId || thread.teamId === user.teamId) return true;
   const box = thread.mailbox.toLowerCase();
   if (!box) return false;
   return (
@@ -117,6 +119,10 @@ function canUserSeeThread(user: User, thread: MuseMailThread): boolean {
     (user.smtpUser || "").toLowerCase() === box ||
     (user.imapUser || "").toLowerCase() === box
   );
+}
+
+function isSubstituteActor(user: User, thread: MuseMailThread): boolean {
+  return Boolean(thread.ownerId && thread.ownerId !== user.id);
 }
 
 interface RawMuseEventInput {
@@ -901,6 +907,9 @@ export function registerMuseMailRoutes(app: Express) {
     if (!mailbox) { res.status(400).json({ message: "缺少发件邮箱地址" }); return; }
 
     const now = new Date().toISOString();
+    const isSubstitute = isSubstituteActor(user, thread);
+    const substituteReason = String(req.body?.substituteReason || "").trim();
+    const ownerLabel = thread.ownerName || thread.ownerId || "原负责人";
     const outboxId = `mout_${randomUUID().slice(0, 12)}`;
     await repo.insertOutbox({
       id: outboxId,
@@ -915,7 +924,7 @@ export function registerMuseMailRoutes(app: Express) {
       status: "pending",
       errorMessage: "",
       createdBy: user.id,
-      createdByName: user.name,
+      createdByName: isSubstitute ? `${user.name}（代 ${ownerLabel}）` : user.name,
       createdAt: now,
       sentAt: ""
     });
@@ -929,14 +938,16 @@ export function registerMuseMailRoutes(app: Express) {
       externalThreadId: "",
       direction: "outbound_human",
       fromEmail: mailbox,
-      fromName: user.name,
+      fromName: isSubstitute ? `${user.name}（代 ${ownerLabel}）` : user.name,
       toEmail: thread.customerEmail,
       ccEmails: [],
       subject,
       bodyText,
       bodyHtml: "",
-      museRuleName: "CRM 直接回复（Hostinger 发信队列）",
-      museDecision: `由 ${user.name} 在 CRM 直接发起回复，等待本机 Hostinger 通道投递`,
+      museRuleName: isSubstitute ? "同事代回（Hostinger 发信队列）" : "CRM 直接回复（Hostinger 发信队列）",
+      museDecision: isSubstitute
+        ? `[代回审计] 实际操作人：${user.name} (${user.email}) 代原负责人 ${ownerLabel} 回复客户${substituteReason ? ` · 说明：${substituteReason}` : ""}`
+        : `由 ${user.name} 在 CRM 直接发起回复，等待本机 Hostinger 通道投递`,
       sentAt: now,
       createdAt: now
     };
@@ -950,13 +961,31 @@ export function registerMuseMailRoutes(app: Express) {
     thread.takeoverStatus = "human_takeover";
     thread.takeoverBy = user.name;
     thread.takeoverAt = now;
-    thread.takeoverReason = `${user.name} 已通过 CRM 直接回复客户邮件`;
+    thread.takeoverReason = isSubstitute
+      ? `[同事代回] ${user.name} 代 ${ownerLabel} 通过 CRM 回复客户邮件${substituteReason ? `（${substituteReason}）` : ""}`
+      : `${user.name} 已通过 CRM 直接回复客户邮件`;
     thread.updatedAt = now;
     await repo.upsertThread(thread);
 
+    // 同步写入客户跟进时间轴，确保代回/回复行为在客户档案后台永久留痕
+    if (thread.customerId) {
+      store.customerActivities.unshift({
+        id: `ca_${randomUUID().slice(0, 10)}`,
+        customerId: thread.customerId,
+        type: "email",
+        content: isSubstitute
+          ? `[同事代回审计] ${user.name} 代原负责人 ${ownerLabel} 回复客户邮件《${subject}》${substituteReason ? `（备注：${substituteReason}）` : ""}：${bodyText.replace(/\s+/g, " ").slice(0, 180)}`
+          : `[CRM邮件回复] ${user.name} 回复客户邮件《${subject}》：${bodyText.replace(/\s+/g, " ").slice(0, 180)}`,
+        operatorId: user.id,
+        nextReminder: "待客户回复",
+        createdAt: now
+      });
+      await store.persist().catch(() => undefined);
+    }
+
     const messages = await repo.listMessagesByThread(thread.id);
     const outbox = await repo.listOutboxByThread(thread.id);
-    res.json({ ok: true, outboxId, thread, messages, outbox });
+    res.json({ ok: true, outboxId, isSubstitute, actorName: user.name, ownerName: ownerLabel, thread, messages, outbox });
   }));
 
   app.post("/api/muse-mail/threads/:id/analyze", requireAuth, asyncRoute(async (req: Request, res: Response) => {

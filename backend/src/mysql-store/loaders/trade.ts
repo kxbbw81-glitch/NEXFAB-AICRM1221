@@ -119,6 +119,26 @@ export async function loadProducts(
     tiersTax: parseJsonNumberArray(row.tiers_tax),
     moq: optNum(row.moq),
     certifications: row.certifications || "",
+    ...(() => {
+      const raw = row.extra_specs;
+      let parsed: Record<string, unknown> = {};
+      if (raw && typeof raw === "object") parsed = raw as Record<string, unknown>;
+      else if (typeof raw === "string" && raw.trim()) {
+        try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch { parsed = {}; }
+      }
+      return {
+        supplierName: typeof parsed.supplierName === "string" ? parsed.supplierName : "",
+        backupSupplierName: typeof parsed.backupSupplierName === "string" ? parsed.backupSupplierName : "",
+        leadTimeDays: optNum(parsed.leadTimeDays),
+        filamentDiameter: typeof parsed.filamentDiameter === "string" ? parsed.filamentDiameter : "",
+        spoolWeight: typeof parsed.spoolWeight === "string" ? parsed.spoolWeight : "",
+        nozzleTemp: typeof parsed.nozzleTemp === "string" ? parsed.nozzleTemp : "",
+        bedTemp: typeof parsed.bedTemp === "string" ? parsed.bedTemp : "",
+        dryingTemp: typeof parsed.dryingTemp === "string" ? parsed.dryingTemp : "",
+        tdsUrl: typeof parsed.tdsUrl === "string" ? parsed.tdsUrl : "",
+        msdsUrl: typeof parsed.msdsUrl === "string" ? parsed.msdsUrl : ""
+      };
+    })(),
     // === CUSTOM END: export-pricing ===
     ownerId: row.owner_id,
     teamId: row.team_id,

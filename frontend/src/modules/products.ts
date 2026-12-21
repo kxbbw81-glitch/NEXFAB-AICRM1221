@@ -58,6 +58,10 @@ function packLineHtml(p: Product): string {
   const canSeeCost = hasIamCapability("product.manage");
   const bits: string[] = [];
   if (canSeeCost && p.costPrice != null) bits.push(`成本 ${numText(p.costPrice)} ${p.costCurrency || "CNY"}`);
+  if (canSeeCost && p.supplierName) bits.push(`工厂 ${p.supplierName}`);
+  if (p.leadTimeDays != null) bits.push(`交期 ${numText(p.leadTimeDays)}天`);
+  if (p.filamentDiameter) bits.push(p.filamentDiameter);
+  if (p.nozzleTemp) bits.push(`喷嘴 ${p.nozzleTemp}`);
   if (canSeeCost && p.tiersTax?.length) bits.push(`含税阶梯 ${p.tiersTax.join("/")}`);
   if (p.moq != null) bits.push(`MOQ ${numText(p.moq)}`);
   if (p.packWeight != null) bits.push(`G.W. ${numText(p.packWeight)}kg`);
@@ -499,8 +503,10 @@ function productCardHtml(p: Product): string {
       <span class="pc-price">${formatNumber(p.price)}<small>${escapeHtml(p.currency)}</small></span>
       <time class="pc-time">${formatProductDate(p.updatedAt)}</time>
       <div class="pc-card-actions">
-        <button class="pc-iconbtn" data-product-edit="${escapeHtml(p.id)}" type="button">编辑</button>
-        <button class="pc-iconbtn ghost" data-product-duplicate="${escapeHtml(p.id)}" type="button">复制</button>
+        ${hasIamCapability("product.manage")
+          ? `<button class="pc-iconbtn" data-product-edit="${escapeHtml(p.id)}" type="button">编辑</button>
+             <button class="pc-iconbtn ghost" data-product-duplicate="${escapeHtml(p.id)}" type="button">复制</button>`
+          : `<span class="pc-dim" style="font-size:11px;">🔒 只读</span>`}
       </div>
     </div>
   </article>`;
@@ -528,13 +534,26 @@ export function openProductDrawer(p: Product) {
     ctn ? `<div><dt>装箱 / 体积</dt><dd class="pc-mono">${ctn}</dd></div>` : ""
   ].filter(Boolean).join("");
   const canSeeCost = hasIamCapability("product.manage");
-  const hasCostInfo = Boolean((canSeeCost && (p.costPrice != null || p.tiersNoTax?.length || p.tiersTax?.length)) || p.moq != null || p.certifications);
+  const hasCostInfo = Boolean((canSeeCost && (p.costPrice != null || p.tiersNoTax?.length || p.tiersTax?.length || p.supplierName || p.backupSupplierName)) || p.moq != null || p.leadTimeDays != null || p.certifications);
   const costRows = [
+    canSeeCost && p.supplierName ? `<div><dt>主供应商</dt><dd>${escapeHtml(p.supplierName)}</dd></div>` : "",
+    canSeeCost && p.backupSupplierName ? `<div><dt>备选供应商</dt><dd>${escapeHtml(p.backupSupplierName)}</dd></div>` : "",
+    p.leadTimeDays != null ? `<div><dt>标准生产交期</dt><dd class="pc-mono">${numText(p.leadTimeDays)} 天</dd></div>` : "",
     canSeeCost && p.costPrice != null ? `<div><dt>出厂基准成本</dt><dd class="pc-mono">${formatNumber(p.costPrice)} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
     canSeeCost && p.tiersNoTax?.length ? `<div><dt>未税阶梯价</dt><dd class="pc-mono">${escapeHtml(p.tiersNoTax.join(" / "))} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
     canSeeCost && p.tiersTax?.length ? `<div><dt>含税阶梯价</dt><dd class="pc-mono">${escapeHtml(p.tiersTax.join(" / "))} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
     p.moq != null ? `<div><dt>最小起订量 MOQ</dt><dd class="pc-mono">${numText(p.moq)} ${escapeHtml(p.unit || "")}</dd></div>` : "",
     p.certifications ? `<div><dt>认证 / 合规</dt><dd>${escapeHtml(p.certifications)}</dd></div>` : ""
+  ].filter(Boolean).join("");
+  const hasTechInfo = Boolean(p.filamentDiameter || p.spoolWeight || p.nozzleTemp || p.bedTemp || p.dryingTemp || p.tdsUrl || p.msdsUrl);
+  const techRows = [
+    p.filamentDiameter ? `<div><dt>线径规格</dt><dd class="pc-mono">${escapeHtml(p.filamentDiameter)}</dd></div>` : "",
+    p.spoolWeight ? `<div><dt>卷重规格</dt><dd class="pc-mono">${escapeHtml(p.spoolWeight)}</dd></div>` : "",
+    p.nozzleTemp ? `<div><dt>喷嘴温度</dt><dd class="pc-mono">${escapeHtml(p.nozzleTemp)}</dd></div>` : "",
+    p.bedTemp ? `<div><dt>热床温度</dt><dd class="pc-mono">${escapeHtml(p.bedTemp)}</dd></div>` : "",
+    p.dryingTemp ? `<div><dt>烘干参数</dt><dd class="pc-mono">${escapeHtml(p.dryingTemp)}</dd></div>` : "",
+    p.tdsUrl ? `<div><dt>TDS 物性表</dt><dd><a href="${escapeHtml(p.tdsUrl)}" target="_blank" rel="noopener noreferrer">打开 / 下载 TDS ↗</a></dd></div>` : "",
+    p.msdsUrl ? `<div><dt>MSDS / RoHS</dt><dd><a href="${escapeHtml(p.msdsUrl)}" target="_blank" rel="noopener noreferrer">打开 / 下载合规资料 ↗</a></dd></div>` : ""
   ].filter(Boolean).join("");
   inner.innerHTML = `
     <header class="pc-drawer-head">
@@ -559,16 +578,19 @@ export function openProductDrawer(p: Product) {
         <div><dt>HS 编码</dt><dd class="pc-mono">${escapeHtml(p.hsCode) || "—"}</dd></div>
         <div><dt>更新时间</dt><dd>${formatProductDate(p.updatedAt)}</dd></div>
       </dl>
-      ${hasCostInfo ? `<div class="pc-drawer-sec"><h4>外贸核价与合规</h4><dl class="pc-def">${costRows}</dl></div>` : ""}
+      ${hasCostInfo ? `<div class="pc-drawer-sec"><h4>外贸核价、供应链与合规</h4><dl class="pc-def">${costRows}</dl></div>` : ""}
+      ${hasTechInfo ? `<div class="pc-drawer-sec"><h4>3D 耗材技术档案 &amp; 附件</h4><dl class="pc-def">${techRows}</dl></div>` : ""}
       ${hasSpec ? `<div class="pc-drawer-sec"><h4>规格与包装</h4><dl class="pc-def">${specRows}</dl></div>` : ""}
       <div class="pc-drawer-sec"><h4>标签</h4><div class="pc-tags">${tags}</div></div>
       ${p.descriptionZh ? `<div class="pc-drawer-sec"><h4>中文描述</h4><p class="pc-desc">${escapeHtml(p.descriptionZh)}</p></div>` : ""}
       ${p.descriptionEn ? `<div class="pc-drawer-sec"><h4>英文描述</h4><p class="pc-desc">${escapeHtml(p.descriptionEn)}</p></div>` : ""}
     </div>
     <footer class="pc-drawer-foot">
-      <button class="btn btn-ghost danger" id="productDrawerDelete" type="button">删除</button>
-      <span class="pc-foot-spacer"></span>
-      <button class="btn btn-primary" id="productDrawerEdit" type="button">编辑产品</button>
+      ${canManageImage
+        ? `<button class="btn btn-ghost danger" id="productDrawerDelete" type="button">删除</button>
+           <span class="pc-foot-spacer"></span>
+           <button class="btn btn-primary" id="productDrawerEdit" type="button">编辑产品</button>`
+        : `<span class="pc-dim" style="font-size:12px;">🔒 当前角色为产品库只读权限（仅运营/管理员可编辑或删除）</span>`}
     </footer>`;
   drawer.classList.add("is-open");
   drawer.setAttribute("aria-hidden", "false");
@@ -740,6 +762,16 @@ export function openProductModal(product?: Product) {
   set("#productTiersTax", (product?.tiersTax || []).join(", "));
   set("#productMoq", numText(product?.moq));
   set("#productCertifications", product?.certifications || "");
+  set("#productSupplierName", product?.supplierName || "");
+  set("#productBackupSupplierName", product?.backupSupplierName || "");
+  set("#productLeadTimeDays", numText(product?.leadTimeDays));
+  set("#productFilamentDiameter", product?.filamentDiameter || "");
+  set("#productSpoolWeight", product?.spoolWeight || "");
+  set("#productNozzleTemp", product?.nozzleTemp || "");
+  set("#productBedTemp", product?.bedTemp || "");
+  set("#productDryingTemp", product?.dryingTemp || "");
+  set("#productTdsUrl", product?.tdsUrl || "");
+  set("#productMsdsUrl", product?.msdsUrl || "");
   // === CUSTOM END: export-pricing ===
   bindProductCbmLivePreview();
   set("#productImageUrl", product?.imageUrl || "");
@@ -778,7 +810,8 @@ export async function saveProduct() {
     ["#productPackHeight", "外箱高", false],
     ["#productUnitsPerCarton", "每箱装箱数", true],
     ["#productCostPrice", "出厂基准成本价", false],
-    ["#productMoq", "最小起订量 MOQ", true]
+    ["#productMoq", "最小起订量 MOQ", true],
+    ["#productLeadTimeDays", "标准生产交期", true]
   ];
   const nums: Record<string, number | null> = {};
   for (const [sel, label, isInteger] of numFields) {
@@ -842,6 +875,16 @@ export async function saveProduct() {
     tiersTax,
     moq: nums["#productMoq"],
     certifications: get("#productCertifications"),
+    supplierName: get("#productSupplierName"),
+    backupSupplierName: get("#productBackupSupplierName"),
+    leadTimeDays: nums["#productLeadTimeDays"],
+    filamentDiameter: get("#productFilamentDiameter"),
+    spoolWeight: get("#productSpoolWeight"),
+    nozzleTemp: get("#productNozzleTemp"),
+    bedTemp: get("#productBedTemp"),
+    dryingTemp: get("#productDryingTemp"),
+    tdsUrl: get("#productTdsUrl"),
+    msdsUrl: get("#productMsdsUrl"),
     imageUrl
   };
   const btn = qs<HTMLButtonElement>("#productSaveButton");

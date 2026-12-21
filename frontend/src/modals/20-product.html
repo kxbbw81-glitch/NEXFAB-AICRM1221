@@ -150,6 +150,63 @@
                 <span>认证 / 合规标识</span>
                 <input type="text" id="productCertifications" placeholder="如 ROHS / PAHS / SVHC" maxlength="200">
               </label>
+              <div class="pm-section span-2">
+                <b>供应链与交期（工厂信息对销售脱敏）</b>
+                <small>绑定主/备选供应商与生产交期，销售仅可查看对外交期，工厂成本与供应商仅管理层/运营可见</small>
+              </div>
+              <label class="form-item">
+                <span>主供应商（简称/名称）</span>
+                <input type="text" id="productSupplierName" list="productSupplierDatalist" placeholder="如 KLD 科雷迪 / CDW 彩多屋" maxlength="120">
+                <datalist id="productSupplierDatalist">
+                  <option value="KLD · 科雷迪"></option>
+                  <option value="CDW · 彩多屋"></option>
+                  <option value="QFS · 启富塑胶"></option>
+                  <option value="DEJ · 德洁集团"></option>
+                  <option value="APX · 艾派克 APEXMIC"></option>
+                  <option value="MTR · 珠海美图科技 Mature Tech"></option>
+                  <option value="STK · Starink 兼容打印耗材"></option>
+                </datalist>
+              </label>
+              <label class="form-item">
+                <span>备选供应商</span>
+                <input type="text" id="productBackupSupplierName" list="productSupplierDatalist" placeholder="选填，缺货时切换工厂" maxlength="120">
+              </label>
+              <label class="form-item">
+                <span>标准生产交期（天）</span>
+                <input type="number" id="productLeadTimeDays" placeholder="如 7" min="0" max="365" step="1">
+              </label>
+              <div class="pm-section span-2">
+                <b>3D 耗材专业技术档案 &amp; TDS / MSDS 资料直挂</b>
+                <small>客户询盘或邮件协同可直接查阅线径、卷重、打印温区与物性/安规文档链接</small>
+              </div>
+              <label class="form-item">
+                <span>线径规格</span>
+                <input type="text" id="productFilamentDiameter" placeholder="如 1.75mm ±0.02mm / 2.85mm" maxlength="60">
+              </label>
+              <label class="form-item">
+                <span>卷重 / 包装规格</span>
+                <input type="text" id="productSpoolWeight" placeholder="如 1kg / 2.5kg / 5kg" maxlength="60">
+              </label>
+              <label class="form-item">
+                <span>推荐喷嘴温度</span>
+                <input type="text" id="productNozzleTemp" placeholder="如 190–220℃" maxlength="60">
+              </label>
+              <label class="form-item">
+                <span>推荐热床温度</span>
+                <input type="text" id="productBedTemp" placeholder="如 50–60℃" maxlength="60">
+              </label>
+              <label class="form-item">
+                <span>推荐烘干参数</span>
+                <input type="text" id="productDryingTemp" placeholder="如 50℃ / 4–6h" maxlength="80">
+              </label>
+              <label class="form-item">
+                <span>TDS 物性表链接</span>
+                <input type="url" id="productTdsUrl" placeholder="https://...（PDF 或在线链接）" maxlength="512">
+              </label>
+              <label class="form-item span-2">
+                <span>MSDS / RoHS / REACH 资料链接</span>
+                <input type="url" id="productMsdsUrl" placeholder="https://...（供客户清关/平台合规审核）" maxlength="512">
+              </label>
               <!-- === CUSTOM END: export-pricing === -->
               <label class="form-item">
                 <span>HS 编码</span>
