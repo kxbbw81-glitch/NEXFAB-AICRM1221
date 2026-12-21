@@ -60,13 +60,13 @@ export const QQ_TRADE_MODES: QuickQuoteTradeMode[] = [
   { id: "EXW", label: "EXW 工厂交货", enLabel: "EXW Zhongshan", incoterm: "EXW", shippingMethod: "Buyer Pickup / Collect", shortDesc: "不含国内港杂与国际运费" },
   { id: "FOB", label: "FOB 离岸价", enLabel: "FOB Shenzhen/Guangzhou", incoterm: "FOB", shippingMethod: "Sea freight", shortDesc: "含国内拖车报关港杂" },
   { id: "CIF", label: "CIF 到岸价", enLabel: "CIF Destination Port", incoterm: "CIF", shippingMethod: "Sea freight", shortDesc: "含海运费与海运保险" },
-  { id: "DDP_SEA", label: "DDP 海派/铁派包税", enLabel: "DDP Sea/Rail (Door-to-Door)", incoterm: "DDP", shippingMethod: "DDP Sea/Rail Door-to-Door", shortDesc: "双清包税门到门（中大货）" },
+  { id: "DDP_SEA", label: "DDP 海派/铁派（仅内部测算）", enLabel: "Internal Sea/Rail Reference Only", incoterm: "EXW", shippingMethod: "EXW/FOB Product + Separate Freight", shortDesc: "⚠️ v6.9红线：对外回信严禁提海运/铁运DDP双清包税，大货只报EXW/FOB裸价" },
   { id: "DDP_AIR", label: "DDP 空派包税", enLabel: "DDP Air (Door-to-Door)", incoterm: "DDP", shippingMethod: "DDP Air Door-to-Door", shortDesc: "双清包税空派（样品/急单）" },
   { id: "EXPRESS", label: "国际快递 (DDU/DAP)", enLabel: "International Express (DDU/DAP)", incoterm: "DAP", shippingMethod: "Express (DHL/UPS/FedEx)", shortDesc: "DHL/UPS/FedEx 直发不含税" }
 ];
 
 export const QQ_CURRENCY_META: Record<string, { symbol: string; rate: number; label: string }> = {
-  USD: { symbol: "$", rate: 7, label: "USD 美元" },
+  USD: { symbol: "$", rate: 6.65, label: "USD 美元 (v6.9标准)" },
   EUR: { symbol: "€", rate: 7.82, label: "EUR 欧元" },
   GBP: { symbol: "£", rate: 9.15, label: "GBP 英镑" },
   AUD: { symbol: "A$", rate: 4.72, label: "AUD 澳元" },

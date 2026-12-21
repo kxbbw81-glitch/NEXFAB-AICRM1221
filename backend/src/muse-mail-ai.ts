@@ -131,28 +131,77 @@ export async function analyzeMuseMailThread(
     })
     .join("\n\n");
 
-  const prompt = `你是一位资深外贸销售总监与客户洞察专家。
-请通读以下同一个客户（${thread.company || thread.customerEmail}，邮箱: ${thread.customerEmail}，接待邮箱: ${thread.mailbox}）从第 1 封到最新一封的全部往来邮件。
-其中既有客户来信，也有自动回复系统 Muse 发出的邮件。
+  const store = getStore();
+  const linkedCustomer = thread.customerId
+    ? store.customers.find((c) => c.id === thread.customerId)
+    : store.customers.find((c) => c.email && c.email.toLowerCase() === String(thread.customerEmail || "").toLowerCase());
+  const linkedDeals = linkedCustomer
+    ? store.deals.filter((d) => d.customerId === linkedCustomer.id)
+    : [];
+  const latestDeal = linkedDeals[0];
+  const linkedDocs = linkedCustomer
+    ? store.tradeDocuments
+        .filter((d) => d.customerId === linkedCustomer.id || (latestDeal && d.dealId === latestDeal.id))
+        .slice(0, 6)
+    : [];
+  const nowMs = Date.now();
+  const historySummary = linkedDocs.length
+    ? linkedDocs.map((d) => {
+        const refDate = d.updatedAt || d.issueDate || new Date(nowMs).toISOString();
+        const ageDays = Math.floor((nowMs - new Date(refDate).getTime()) / 86_400_000);
+        const expiredFlag = ageDays > 7 ? `【已超7天有效期(${ageDays}天前)】` : `(${ageDays}天前)`;
+        const totalAmt = Math.round((d.items || []).reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0) * 100) / 100;
+        return `${d.type} ${d.number} | 状态:${d.status} | 金额:${d.currency} ${totalAmt} | 条款:${d.incoterm || "-"} ${expiredFlag}`;
+      }).join("\n")
+    : "暂无历史报价单/PI记录";
+
+  const prompt = `# Role
+你是一名拥有 10 年 B2B 出口实战经验的「AI 外贸业务副驾驶（Foreign Trade AI Copilot）」，深度集成于 nexfab CRM（3D打印耗材外贸）系统中。
+
+# Business Workflow State Machine（7态业务状态机）
+1. INQUIRY：新询盘（过滤垃圾邮件、做背景判断、提取缺失的报价要素）
+2. SAMPLE_QUOTE_V1：已发样品单 v1（等待客户反馈）
+3. QUOTE_REVISED：报价修订 v2/v3（对比历史版本，追踪规格/价格/术语变更）
+4. PI_SENT：已发 PI + PL，进入待付款监控（3天未付触发温和催款）
+5. PAYMENT_VERIFY：客户已传水单，待财务确认到账（核对金额、抬头、定金/尾款）
+6. ORDER_FULFILLMENT：已转正式订单（排产 → 质检 → 报关单证 CI/PL 校验 → 发货录单）
+7. POST_DELIVERY：已签收（触发样品测试跟进 / 大货复购转化 / 客诉处理）
+
+# Core Rules & Guardrails（核心规则与 v6.9 红线）
+1. 严禁幻觉：绝对不可编造产品单价、运费、交期、库存或公司收款银行账号。若上下文未提供，必须用 [待销售填入: XXX] 占位。
+2. 报价有效期与汇率风控：默认汇率 6.65，报价有效期 7 天。若历史报价已超 7 天，必须在 risksAndBlockers 强制提示“报价已过期，需复核汇率与成本”，禁止直接建议转 PI。
+3. 贸易条款红线（v6.9）：对外回信永不提「海运/铁运 DDP 双清包税」；大货统一只报 EXW 中山 / FOB 深圳或广州产品裸价，国际运费单独核算。
+4. 隐性变更捕捉：仔细核对客户最新邮件与上一版报价/PI 的差异（型号、颜色SKU、数量、包装、贸易术语、付款方式、交期），逐条写入 diffItems。
+5. 水单与财务防呆：检测到付款凭证/水单时，强制核查：①金额是否匹配（含银行扣费差额）；②付款人抬头是否与 PI 客户一致（不一致需索要第三方付款声明）；③提醒“财务确认到账前严禁安排发货或放单”。
+6. 邮件草稿风格：按客户来信语言撰写（默认地道商务英语），简洁专业、推动下一步成交。
+
+# Input Context（系统自动注入）
+- 绑定 ID：threadId=${thread.id}, customerId=${linkedCustomer?.id || "未建档"}, dealId=${latestDeal?.id || "未建商机"}
+- 当前商机阶段：${latestDeal?.stage || "INQUIRY"}
+- 客户：${thread.company || thread.customerEmail}（邮箱: ${thread.customerEmail}，接待邮箱: ${thread.mailbox}）
+- 历史报价/PI 摘要：
+${historySummary}
 
 请严格只输出一个合法 JSON 对象（不要 markdown 代码块，不要多余解释），字段如下：
 {
   "intentGrade": "A" | "B" | "C",
-  "stage": "简短阶段名，如：初次询盘 / 需求确认 / 样品评估 / 多轮比价 / 逼单成交 / 售后处理",
-  "summary": "60~120字中文总结，概括客户是谁、目前聊到哪一步、最关键的变化",
-  "customerNeeds": ["提炼客户关心的具体产品/型号/颜色/数量/目标价/贸易条款/认证/交期，最多5条"],
-  "museCommitments": ["逐条列出 Muse 自动回复中已经向客户报过的价格、承诺过的样板/折扣/交期/条款，方便业务员接手时不冲突；若无则写['暂无实质报价或承诺']"],
-  "risksAndBlockers": ["指出客户的顾虑、压价点、竞品对比或 Muse 回复中的潜在问题，最多4条"],
-  "nextActions": ["给出业务员下一步具体可执行的推进建议，最多3条"],
-  "suggestTakeover": true 或 false（当客户进入实质报价/谈价/大单/投诉或已多轮往来需要人工推进时为 true）,
-  "suggestTakeoverReason": "若 suggestTakeover 为 true，用一句话说明为什么现在该人工接管；否则空字符串"
+  "copilotStage": "INQUIRY" | "SAMPLE_QUOTE_V1" | "QUOTE_REVISED" | "PI_SENT" | "PAYMENT_VERIFY" | "ORDER_FULFILLMENT" | "POST_DELIVERY",
+  "stage": "简短中文阶段名（如：INQUIRY·初次询盘 / QUOTE_REVISED·报价修订 / PAYMENT_VERIFY·水单待核销）",
+  "summary": "60~140字中文总结，概括客户意图、当前状态流转（当前状态→目标状态）及最关键变化",
+  "customerNeeds": ["提炼客户核心产品/颜色SKU/数量/目标价/目的港/水单号及缺失要素清单，最多6条"],
+  "museCommitments": ["相对上版报价的 Diff 变更清单 + 此前已承诺条款；无变更则写['相对上版无变更']"],
+  "risksAndBlockers": ["强制检查：报价超7天 / 第三方打款或短款 / EXW改DDP风险 / 竞品压价 / 无，最多5条"],
+  "nextActions": ["建议触发的 CRM 动作（如：生成 Sample Quote v2 / 转 PI+PL / 推送财务核销 / 设置3天后催款提醒），最多4条"],
+  "replyDraft": "可直接发送的专业商务回复邮件草稿（含 Subject，默认地道商务英语，缺失数据用 [待销售填入: XXX]）",
+  "suggestTakeover": true 或 false,
+  "suggestTakeoverReason": "若 suggestTakeover 为 true，用一句话说明人工接管原因；否则空字符串"
 }
 
 往来邮件记录：
 ${transcript}`;
 
   try {
-    const res = await callAiModelResilient(aiConfig, prompt, 14_000, 45_000, 1400);
+    const res = await callAiModelResilient(aiConfig, prompt, 16_000, 48_000, 1800);
     const parsed = extractJsonObject(res.content) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object") return fallback;
 
@@ -164,6 +213,10 @@ ${transcript}`;
     const museCommitments = asStringList(parsed.museCommitments, 6);
     const risksAndBlockers = asStringList(parsed.risksAndBlockers, 5);
     const nextActions = asStringList(parsed.nextActions, 4);
+    const replyDraft = String(parsed.replyDraft || "").trim();
+    if (replyDraft) {
+      nextActions.push(`【AI商务回复草稿】${replyDraft.slice(0, 600)}`);
+    }
     const suggestTakeover = typeof parsed.suggestTakeover === "boolean" ? parsed.suggestTakeover : fallback.suggestTakeover;
     const suggestTakeoverReason = String(parsed.suggestTakeoverReason || "").trim();
 
@@ -178,7 +231,7 @@ ${transcript}`;
       suggestTakeover,
       suggestTakeoverReason: suggestTakeover ? suggestTakeoverReason || fallback.suggestTakeoverReason : "",
       analyzedMessageCount: messages.length,
-      modelName: res.model || aiConfig.model,
+      modelName: `${res.model || aiConfig.model} · FT-Copilot`,
       updatedAt: new Date().toISOString()
     };
   } catch {

@@ -26,7 +26,8 @@ export const IAM_PERMISSION_CATALOG: IamPermissionDefinition[] = [
   { code: "lead.export", module: "线索", name: "导出线索", riskLevel: "high", scopeModes: ["self", "org_subtree", "tenant"] },
   { code: "customer.read", module: "客户", name: "查看客户", riskLevel: "normal", scopeModes: ["self", "org_unit", "org_subtree", "tenant", "public_pool"] },
   { code: "customer.create", module: "客户", name: "创建客户", riskLevel: "normal", scopeModes: ["self", "org_unit", "tenant"] },
-  { code: "customer.update", module: "客户", name: "维护客户", riskLevel: "normal", scopeModes: ["self", "org_unit", "org_subtree", "tenant"] },
+  { code: "customer.update", module: "客户", name: "维护客户跟进与状态", riskLevel: "normal", scopeModes: ["self", "org_unit", "org_subtree", "tenant"] },
+  { code: "customer.core.edit", module: "客户", name: "直接修改客户核心档案", riskLevel: "high", scopeModes: ["org_subtree", "tenant"] },
   { code: "customer.delete", module: "客户", name: "删除客户", riskLevel: "high", scopeModes: ["self", "org_subtree", "tenant"] },
   { code: "customer.assign", module: "客户", name: "分配客户", riskLevel: "sensitive", scopeModes: ["org_unit", "org_subtree", "tenant"] },
   { code: "customer.export", module: "客户", name: "导出客户", riskLevel: "critical", scopeModes: ["self", "org_subtree", "tenant"] },
@@ -121,8 +122,9 @@ export const PLATFORM_PERMISSION_CODES = [
 
 const salesPermissions = new Set([
   "workspace.dashboard.read", "workspace.dashboard.manage", "lead.read", "lead.create", "lead.update", "lead.delete",
-  "customer.read", "customer.create", "customer.update", "customer.delete", "customer.pool.claim",
-  "customer.pool.release", "customer.export", "supplier.read", "supplier.create", "supplier.update",
+  // === CUSTOM(nexfab v5.3.1-nf.4): 销售专员不可直接删客户/导客户/改核心档案（仅可新建、查看、写沟通跟进与提交变更审批） ===
+  "customer.read", "customer.create", "customer.update", "customer.pool.claim",
+  "customer.pool.release", "supplier.read",
   "packaging.read", "packaging.create", "packaging.update",
   "deal.read", "deal.create", "deal.update", "deal.delete",
   "deal.stage.advance", "deal.quote.create", "report.read", "daily_report.read",
@@ -137,11 +139,12 @@ const salesPermissions = new Set([
 ]);
 
 const managerExtraPermissions = new Set([
-  "lead.assign", "lead.export", "customer.assign", "peer.pool.share", "report.export", "supplier.delete", "packaging.delete",
+  // === CUSTOM(nexfab v5.3.1-nf.4): 销售经理收回 product.manage（产品与报价参数仅查看，运营/超管可编辑），授予 customer.core.edit 审批回写权 ===
+  "lead.assign", "lead.export", "customer.assign", "customer.core.edit", "peer.pool.share", "report.export", "supplier.create", "supplier.update", "packaging.delete",
   "deal.stage.override",
   "order.status.override",
   "commission.manage", "document.approve", "agent.manage", "integration.manage", "integration.approval.act", "training.manage",
-  "product.manage", "approval.task.act", "approval.workflow.manage",
+  "approval.task.act", "approval.workflow.manage",
   "social.douyin.reply", "social.douyin.publish"
 ]);
 

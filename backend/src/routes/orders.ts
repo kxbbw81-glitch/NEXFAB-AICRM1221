@@ -987,4 +987,128 @@ export function registerOrdersRoutes(app: Express) {
     await store.persist();
     res.json({ dryRun: false, total: pendingDeals.length, created, skipped: pendingDeals.length - created });
   }));
+
+  // === CUSTOM(nexfab v5.3.1-nf.4): PI/样品单收款水单登记 → 财务核销到账门禁 → 自动转正式订单 ===
+  app.post("/api/orders/convert-from-pi", requireAuth, asyncRoute(async (req, res) => {
+    const body = z.object({
+      documentId: z.string().trim().min(1),
+      paidAmount: z.coerce.number().positive(),
+      currency: z.string().trim().min(1).max(10).default("USD"),
+      remitterName: z.string().trim().max(200).default(""),
+      bankSlipRef: z.string().trim().max(120).default(""),
+      remark: z.string().trim().max(500).default("")
+    }).parse(req.body || {});
+
+    const store = getStore();
+    const doc = store.tradeDocuments.find((d) => d.id === body.documentId);
+    if (!doc) { res.status(404).json({ message: "未找到对应的 PI / 样品单据" }); return; }
+    const customer = store.customers.find((c) => c.id === doc.customerId);
+    const deal = doc.dealId ? store.deals.find((d) => d.id === doc.dealId) : undefined;
+
+    const email = String(req.user!.email || "").toLowerCase();
+    const isFinanceOrAdmin =
+      req.user!.role === "admin" ||
+      hasIamPermission(req.user, "commission.manage") ||
+      email.includes("finance") ||
+      String(req.user!.name || "").includes("财务");
+
+    const now = new Date().toISOString();
+    const docTotal = Math.round((doc.items || []).reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0) * 100) / 100;
+    const warnings: string[] = [];
+    if (docTotal > 0 && body.paidAmount < docTotal) {
+      const diff = Math.round((docTotal - body.paidAmount) * 100) / 100;
+      warnings.push(`实收金额少于 PI 应收 ${diff} ${body.currency}，请确认是否为中间行扣费或定金`);
+    }
+    if (body.remitterName && customer?.company && !body.remitterName.toLowerCase().includes(customer.company.toLowerCase().slice(0, 6))) {
+      warnings.push(`付款抬头「${body.remitterName}」与 PI 客户「${customer.company}」不一致，请留存第三方付款委托声明`);
+    }
+
+    if (!isFinanceOrAdmin) {
+      // 销售仅可提交水单凭证，不可私自核销到账转正式单
+      if (customer) {
+        store.customerActivities.unshift({
+          id: `act_pay_req_${Date.now().toString(36)}`,
+          customerId: customer.id,
+          type: "note",
+          content: `【上传收款水单·待财务核销】单据 ${doc.number}，申报金额 ${body.currency} ${body.paidAmount}${body.bankSlipRef ? `（水单号 ${body.bankSlipRef}）` : ""}${warnings.length ? `；风险提示：${warnings.join("；")}` : ""}`,
+          operatorId: req.user!.id,
+          nextReminder: "",
+          createdAt: now
+        });
+      }
+      const reviewers = store.users.filter((u) => u.teamId === req.user!.teamId && (u.role === "admin" || String(u.email || "").toLowerCase().includes("finance") || String(u.name || "").includes("财务")));
+      for (const fin of reviewers.slice(0, 3)) {
+        store.todos.unshift({
+          id: `todo_fin_${Date.now().toString(36)}_${fin.id.slice(-4)}`,
+          ownerId: fin.id,
+          teamId: req.user!.teamId,
+          type: "customer",
+          title: `【水单待核销】${customer?.company || doc.number} ${body.currency} ${body.paidAmount}（${req.user!.name} 提交，核销后自动转正式订单）`,
+          dueAt: now.slice(0, 10),
+          priority: "high",
+          related: customer?.company || doc.number,
+          customerId: customer?.id,
+          createdAt: now,
+          done: false
+        });
+      }
+      await store.persist();
+      res.status(202).json({
+        pendingFinanceVerification: true,
+        warnings,
+        message: "水单已登记并推送财务核销，财务确认到账后将自动转为正式订单（核销前不可安排发货）"
+      });
+      return;
+    }
+
+    // 财务/管理员核销到账 → 自动推进商机成交并生成正式订单
+    if (deal && deal.stage !== "成交") {
+      deal.stage = "成交";
+      deal.closedAt ||= now;
+    }
+    const orderResult = deal
+      ? ensureOrderForWonDeal({ store, deal, customer, operatorId: req.user!.id })
+      : null;
+
+    if (orderResult?.order) {
+      doc.orderId = orderResult.order.id;
+    }
+    if (customer) {
+      customer.lifecycleStatus = "won";
+      customer.wonAt ||= now;
+      store.customerActivities.unshift({
+        id: `act_pay_ok_${Date.now().toString(36)}`,
+        customerId: customer.id,
+        type: "note",
+        content: `【财务核销到账·已转正式订单】单据 ${doc.number} 实收 ${body.currency} ${body.paidAmount}${body.bankSlipRef ? `（水单 ${body.bankSlipRef}）` : ""}${orderResult?.order ? `，已生成正式订单 ${orderResult.order.orderNo}` : ""}。${warnings.length ? ` 提示：${warnings.join("；")}` : ""}`,
+        operatorId: req.user!.id,
+        nextReminder: "",
+        createdAt: now
+      });
+    }
+    if (deal?.ownerId) {
+      store.todos.unshift({
+        id: `todo_ord_${Date.now().toString(36)}`,
+        ownerId: deal.ownerId,
+        teamId: req.user!.teamId,
+        type: "customer",
+        title: `【已到账·安排排产发货】${customer?.company || doc.number} 款项已核销${orderResult?.order ? `，正式订单 ${orderResult.order.orderNo}` : ""}`,
+        dueAt: now.slice(0, 10),
+        priority: "high",
+        related: customer?.company || doc.number,
+        customerId: customer?.id,
+        createdAt: now,
+        done: false
+      });
+    }
+    await store.persist();
+    res.json({
+      verified: true,
+      warnings,
+      order: orderResult?.order ? orderView(store, orderResult.order) : null,
+      message: orderResult?.order
+        ? `财务核销成功，已自动转为正式订单 ${orderResult.order.orderNo}`
+        : "财务核销成功，客户与单据状态已更新"
+    });
+  }));
 }

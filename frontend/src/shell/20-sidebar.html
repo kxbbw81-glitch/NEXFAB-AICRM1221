@@ -5,7 +5,7 @@
           <svg viewBox="0 0 32 32"><path d="M16 2l12 7v14l-12 7L4 23V9z" fill="#0c1220"/><path d="M16 2l12 7-12 7L4 9z" fill="#2f6bff"/><path d="M16 16l12-7v14l-12 7z" fill="#ffb81c" opacity=".95"/></svg>
         </div>
         <div>
-          <strong class="nf-sidebar-wordmark">nex<b>fab</b> CRM <small id="sidebarProductVersion" style="font-size:10px;font-weight:600;opacity:.75;margin-left:3px;">v5.3.1-nf.3</small></strong>
+          <strong class="nf-sidebar-wordmark">nex<b>fab</b> CRM <small id="sidebarProductVersion" style="font-size:10px;font-weight:600;opacity:.75;margin-left:3px;">v5.3.1-nf.4</small></strong>
           <span>外贸客户与报价协同系统</span>
         </div>
       </div>
@@ -48,15 +48,26 @@
             <button class="nav-secondary-button" data-view="customers" data-customer-outcome="open" title="客户档案（页内可切换未成交/已成交）"><span>客户档案</span></button>
             <button class="nav-secondary-button" data-view="customer-pool" title="客户公池"><span>客户公池</span></button>
             <button class="nav-secondary-button" data-view="global-map" title="客户地图与全球航线"><span>客户地图</span></button>
-            <button class="nav-secondary-button" data-view="suppliers" data-supplier-status="all" title="供应商管理（页内筛选状态）"><span>供应商管理</span></button>
           </div>
         </details>
 
-        <!-- 04 商机中心 (#0F6E56 拓客转化) -->
+        <!-- 04 供应商管理 (#0F6E56 供应链独立模块) -->
+        <details class="nav-section nf-mod-section" data-nf-module="supplier" data-nf-roles="sales,sales_manager,management,super_admin" style="--nf-mod-color:#0F6E56;">
+          <summary class="nav-section-title">
+            <span class="nf-mod-dot"></span>
+            <span>04 供应商管理</span><i class="nav-chevron"></i>
+          </summary>
+          <div class="nav-secondary-grid">
+            <button class="nav-secondary-button" data-view="suppliers" data-supplier-status="all" title="全部供应商与工厂档案"><span>供应商档案</span></button>
+            <button class="nav-secondary-button" data-view="suppliers" data-supplier-status="cooperating" title="已合作核心工厂"><span>合作工厂</span></button>
+          </div>
+        </details>
+
+        <!-- 05 商机中心 (#0F6E56 拓客转化) -->
         <details class="nav-section nf-mod-section" data-nf-module="pipeline" data-nf-roles="sales,sales_manager,management,super_admin" style="--nf-mod-color:#0F6E56;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>04 商机中心</span><i class="nav-chevron"></i>
+            <span>05 商机中心</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="pipeline" title="销售管道"><span>销售管道</span></button>
@@ -64,11 +75,11 @@
           </div>
         </details>
 
-        <!-- 05 沟通中心 (#0F6E56 拓客转化) -->
+        <!-- 06 沟通中心 (#0F6E56 拓客转化) -->
         <details class="nav-section nf-mod-section" data-nf-module="comms" data-nf-roles="sales,sales_manager,management,super_admin" style="--nf-mod-color:#0F6E56;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>05 沟通中心</span><i class="nav-chevron"></i>
+            <span>06 沟通中心</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="muse-mail" title="邮件协同（15邮箱实时同步 · 收/发件箱 · AI分析）"><span>邮件协同</span></button>
@@ -76,36 +87,36 @@
           </div>
         </details>
 
-        <!-- 06 产品知识库 (#854F0B 产品与变现) -->
+        <!-- 07 产品知识库 (#854F0B 产品与变现) -->
         <details class="nav-section nf-mod-section" data-nf-module="product" data-nf-roles="sales,sales_manager,management,super_admin" style="--nf-mod-color:#854F0B;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>06 产品知识库</span><i class="nav-chevron"></i>
+            <span>07 产品知识库</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
-            <button class="nav-secondary-button" data-view="products" title="产品库 (91-SKU 3D耗材)"><span>产品库</span></button>
+            <button class="nav-secondary-button" data-view="products" title="产品库 (v6.9 89款3D耗材 · 两级颜色SKU · 实测箱规)"><span>产品库</span></button>
             <button class="nav-secondary-button" data-view="tds-qa" title="TDS 物性知识库问答"><span>TDS 问答</span></button>
             <button class="nav-secondary-button" data-view="knowledge" title="资料与案例维护"><span>资料与案例</span></button>
           </div>
         </details>
 
-        <!-- 07 报价中心 (#854F0B 产品与变现) -->
+        <!-- 08 报价中心 (#854F0B 产品与变现) -->
         <details class="nav-section nf-mod-section" data-nf-module="quote" data-nf-roles="sales,sales_manager,management,super_admin" style="--nf-mod-color:#854F0B;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>07 报价中心</span><i class="nav-chevron"></i>
+            <span>08 报价中心</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
-            <button class="nav-secondary-button" data-view="quick-quote" title="快速报价台（v6.6 · 91 SKU）"><span>快速报价</span></button>
+            <button class="nav-secondary-button" data-view="quick-quote" title="快速报价台（v6.9 · 89款 · 24国宝之隆实盘运费）"><span>快速报价</span></button>
             <button class="nav-secondary-button" data-view="quote-governance" title="低毛利审批与报价风控"><span>报价风控</span></button>
           </div>
         </details>
 
-        <!-- 08 订单履约 (#854F0B 产品与变现) -->
+        <!-- 09 订单履约 (#854F0B 产品与变现) -->
         <details class="nav-section nf-mod-section" data-nf-module="fulfillment" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#854F0B;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>08 订单履约</span><i class="nav-chevron"></i>
+            <span>09 订单履约</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="samples" title="样品全生命周期管理"><span>样品管理</span></button>
@@ -116,11 +127,11 @@
           </div>
         </details>
 
-        <!-- 09 财务经营 (#854F0B 产品与变现 · 普通销售隐藏) -->
+        <!-- 10 财务经营 (#854F0B 产品与变现 · 普通销售隐藏) -->
         <details class="nav-section nf-mod-section" data-nf-module="finance" data-nf-roles="sales_manager,finance,management,super_admin" style="--nf-mod-color:#854F0B;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>09 财务经营</span><i class="nav-chevron"></i>
+            <span>10 财务经营</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="commission" title="提成与对账"><span>提成对账</span></button>
@@ -129,11 +140,11 @@
           </div>
         </details>
 
-        <!-- 10 AI Agent (#534AB7 AI与效率) -->
+        <!-- 11 AI Agent (#534AB7 AI与效率) -->
         <details class="nav-section nf-mod-section" data-nf-module="aihub" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#534AB7;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>10 AI Agent</span><i class="nav-chevron"></i>
+            <span>11 AI Agent</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="ai-agent" title="AI Agent 对话"><span>Agent 对话</span></button>
@@ -141,11 +152,11 @@
           </div>
         </details>
 
-        <!-- 11 工具中心 (#534AB7 AI与效率) -->
+        <!-- 12 工具中心 (#534AB7 AI与效率) -->
         <details class="nav-section nf-mod-section" data-nf-module="tools" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#534AB7;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>11 工具中心</span><i class="nav-chevron"></i>
+            <span>12 工具中心</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="tools" title="名片OCR / 汇率换算 / 装箱计算 / HS速查"><span>外贸小工具</span></button>
@@ -154,11 +165,11 @@
           </div>
         </details>
 
-        <!-- 12 系统管理 (#5F5E5A 仅超级管理员可见，默认折叠；收归原文件中心/对接中心/集成中心/权限/日志) -->
+        <!-- 13 系统管理 (#5F5E5A 仅超级管理员可见，默认折叠；收归原文件中心/对接中心/集成中心/权限/日志) -->
         <details class="nav-section nf-mod-section" data-nf-module="system" data-nf-roles="super_admin" style="--nf-mod-color:#5F5E5A;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>12 系统管理</span><i class="nav-chevron"></i>
+            <span>13 系统管理</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="member-management" title="成员管理"><span>成员管理</span></button>

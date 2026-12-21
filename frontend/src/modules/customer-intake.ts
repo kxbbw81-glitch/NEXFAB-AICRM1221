@@ -714,10 +714,34 @@ async function saveCustomer() {
     defaultPaymentTerm: qs<HTMLInputElement>("#customerPaymentTermInput")?.value.trim() || ""
   };
   try {
-    const result = await api<{ customer: Customer }>(editingId ? `/api/customers/${editingId}` : "/api/customers", {
-      method: editingId ? "PATCH" : "POST",
-      body: JSON.stringify(payload)
-    });
+    let result: { customer: Customer; approvalSubmitted?: boolean; message?: string };
+    try {
+      result = await api<{ customer: Customer; approvalSubmitted?: boolean; message?: string }>(
+        editingId ? `/api/customers/${editingId}` : "/api/customers",
+        {
+          method: editingId ? "PATCH" : "POST",
+          body: JSON.stringify(payload)
+        }
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || "");
+      if (editingId && msg.includes("客户核心资料已锁定")) {
+        const reason = window.prompt(`${msg}\n\n请输入修改原因，系统将自动提交给销售经理审批：`, "客户更新联系方式或公司抬头");
+        if (!reason || !reason.trim()) {
+          toast("已取消核心资料变更申请", "info");
+          return;
+        }
+        result = await api<{ customer: Customer; approvalSubmitted?: boolean; message?: string }>(
+          `/api/customers/${editingId}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({ ...payload, submitForApproval: true, changeReason: reason.trim() })
+          }
+        );
+      } else {
+        throw err;
+      }
+    }
   if (editingId) {
     state.customers = state.customers.map((customer) => customer.id === result.customer.id ? result.customer : customer);
   } else {
@@ -735,7 +759,7 @@ async function saveCustomer() {
   }
   void refreshDashboardOnly();
   closeModal();
-  toast(editingId ? "客户已保存" : "客户已新增");
+  toast(result.approvalSubmitted ? (result.message || "核心资料变更已提交经理审批") : (editingId ? "客户已保存" : "客户已新增"));
   } catch (error) {
     toast(error instanceof Error ? error.message : "保存失败", "error");
   }

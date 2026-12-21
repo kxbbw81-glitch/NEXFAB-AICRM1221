@@ -7,7 +7,7 @@
 import type { Express } from "express";
 import express, { type Response } from "express";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { canSeeOwner, canSeePersonalData, hasIamPermission, isPlatformIdentity, requireAuth } from "../auth.js";
@@ -796,6 +796,135 @@ export function registerCustomersRoutes(app: Express) {
     });
   }));
 
+  // === CUSTOM(nexfab v5.3.1-nf.4): 客户核心档案锁定与变更审批流 ===
+  const CUSTOMER_CORE_FIELD_LABELS: Record<string, string> = {
+    company: "公司名称",
+    companyFullName: "公司全称",
+    billingName: "开票抬头",
+    billingAddress: "开票地址",
+    country: "国家/地区",
+    contact: "主联系人",
+    email: "主邮箱",
+    phone: "电话",
+    whatsapp: "WhatsApp",
+    wechat: "微信",
+    website: "官网"
+  };
+
+  interface CustomerChangeDiff {
+    field: string;
+    label: string;
+    oldValue: string;
+    newValue: string;
+  }
+
+  interface CustomerChangeRequest {
+    id: string;
+    teamId: string;
+    customerId: string;
+    customerCompany: string;
+    applicantId: string;
+    applicantName: string;
+    reason: string;
+    diffs: CustomerChangeDiff[];
+    status: "pending" | "approved" | "rejected";
+    reviewerId?: string;
+    reviewerName?: string;
+    reviewComment?: string;
+    createdAt: string;
+    decidedAt?: string;
+  }
+
+  function changeRequestsFilePath(): string {
+    const baseDir = process.env.GOODJOB_UPLOAD_DIR
+      ? path.dirname(process.env.GOODJOB_UPLOAD_DIR)
+      : path.join(process.cwd(), ".data");
+    return path.join(baseDir, "customer-change-requests.json");
+  }
+
+  async function readCustomerChangeRequests(): Promise<CustomerChangeRequest[]> {
+    try {
+      const raw = await readFile(changeRequestsFilePath(), "utf8");
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as CustomerChangeRequest[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function writeCustomerChangeRequests(items: CustomerChangeRequest[]): Promise<void> {
+    const fp = changeRequestsFilePath();
+    await mkdir(path.dirname(fp), { recursive: true });
+    await writeFile(fp, JSON.stringify(items, null, 2), "utf8");
+  }
+
+  app.get("/api/customer-change-requests", requireAuth, asyncRoute(async (req, res) => {
+    const all = await readCustomerChangeRequests();
+    const canReview = hasIamPermission(req.user, "customer.core.edit") || hasIamPermission(req.user, "approval.task.act");
+    const status = String(req.query.status || "all").trim();
+    const items = all
+      .filter((r) => r.teamId === req.user!.teamId)
+      .filter((r) => canReview || r.applicantId === req.user!.id)
+      .filter((r) => status === "all" || r.status === status)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    res.json({
+      items,
+      pendingCount: items.filter((r) => r.status === "pending").length,
+      canReview
+    });
+  }));
+
+  app.post("/api/customer-change-requests/:requestId/decide", requireAuth, asyncRoute(async (req, res) => {
+    const canReview = hasIamPermission(req.user, "customer.core.edit") || hasIamPermission(req.user, "approval.task.act");
+    if (!canReview) {
+      res.status(403).json({ message: "仅销售经理或管理员可审批客户资料变更申请" });
+      return;
+    }
+    const { decision, comment } = z.object({
+      decision: z.enum(["approve", "reject"]),
+      comment: z.string().trim().max(500).optional()
+    }).parse(req.body || {});
+    const items = await readCustomerChangeRequests();
+    const target = items.find((r) => r.id === req.params.requestId && r.teamId === req.user!.teamId);
+    if (!target) { res.status(404).json({ message: "变更申请单不存在" }); return; }
+    if (target.status !== "pending") { res.status(409).json({ message: "该变更申请已处理" }); return; }
+
+    const store = getStore();
+    const customer = store.customers.find((c) => c.id === target.customerId);
+    const now = new Date().toISOString();
+    target.status = decision === "approve" ? "approved" : "rejected";
+    target.reviewerId = req.user!.id;
+    target.reviewerName = req.user!.name;
+    target.reviewComment = comment || "";
+    target.decidedAt = now;
+
+    if (customer) {
+      const diffSummary = target.diffs.map((d) => `${d.label}: ${d.oldValue || "空"} → ${d.newValue || "空"}`).join("；");
+      if (decision === "approve") {
+        for (const d of target.diffs) {
+          (customer as unknown as Record<string, unknown>)[d.field] = d.newValue;
+          if (d.field === "companyFullName") customer.billingName = d.newValue || customer.company;
+          if (d.field === "billingName") customer.companyFullName = d.newValue || customer.company;
+        }
+      }
+      store.customerActivities.unshift({
+        id: `act_ccr_${randomUUID().slice(0, 8)}`,
+        customerId: customer.id,
+        type: "note",
+        content: decision === "approve"
+          ? `【审批通过·客户资料已回写】${diffSummary}${comment ? `（备注：${comment}）` : ""}`
+          : `【审批驳回·客户资料保持原值】申请内容：${diffSummary}${comment ? `（驳回原因：${comment}）` : ""}`,
+        operatorId: req.user!.id,
+        nextReminder: "",
+        createdAt: now
+      });
+      await store.persist();
+    }
+
+    await writeCustomerChangeRequests(items);
+    res.json({ item: target, customer: customer ? customerWithPipeline(customer, req.user!) : null });
+  }));
+
   app.patch("/api/customers/:id", requireAuth, asyncRoute(async (req, res) => {
     const schema = z.object({
       company: z.string().min(1).optional(),
@@ -822,13 +951,103 @@ export function registerCustomersRoutes(app: Express) {
       website: z.string().optional(),
       defaultPortDischarge: z.string().optional(),
       defaultIncoterm: z.string().optional(),
-      defaultPaymentTerm: z.string().optional()
+      defaultPaymentTerm: z.string().optional(),
+      submitForApproval: z.boolean().optional(),
+      changeReason: z.string().trim().max(500).optional()
     });
     const body = schema.parse(req.body);
     const store = getStore();
     const customer = findWritableCustomer(req.user!, req.params.id, res);
     if (!customer) return;
+
+    // 校验核心基础档案字段变更权限：销售专员录入后核心字段只读，变更须走经理审批
+    const coreDiffs: CustomerChangeDiff[] = [];
+    for (const [field, label] of Object.entries(CUSTOMER_CORE_FIELD_LABELS)) {
+      const incoming = (body as Record<string, unknown>)[field];
+      if (incoming === undefined) continue;
+      const oldVal = String((customer as unknown as Record<string, unknown>)[field] ?? "").trim();
+      const newVal = String(incoming ?? "").trim();
+      if (oldVal !== newVal) {
+        coreDiffs.push({ field, label, oldValue: oldVal, newValue: newVal });
+      }
+    }
+
+    if (coreDiffs.length > 0 && !hasIamPermission(req.user, "customer.core.edit")) {
+      if (!body.submitForApproval) {
+        res.status(403).json({
+          message: `客户核心资料已锁定（${coreDiffs.map((d) => d.label).join("、")}），如需修改请提交销售经理审批`,
+          errorCode: "CUSTOMER_CORE_APPROVAL_REQUIRED",
+          changedFields: coreDiffs.map((d) => d.label)
+        });
+        return;
+      }
+
+      // 仅立即保存非核心跟进/状态字段，核心字段进入待审批队列
+      const nonCorePatch: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(body)) {
+        if (v !== undefined && !(k in CUSTOMER_CORE_FIELD_LABELS) && k !== "submitForApproval" && k !== "changeReason") {
+          nonCorePatch[k] = v;
+        }
+      }
+      Object.assign(customer, nonCorePatch);
+
+      const now = new Date().toISOString();
+      const changeRequest: CustomerChangeRequest = {
+        id: `ccr_${randomUUID().slice(0, 12)}`,
+        teamId: req.user!.teamId,
+        customerId: customer.id,
+        customerCompany: customer.company,
+        applicantId: req.user!.id,
+        applicantName: req.user!.name,
+        reason: body.changeReason || "业务员申请更新客户核心资料",
+        diffs: coreDiffs,
+        status: "pending",
+        createdAt: now
+      };
+      const existingReqs = await readCustomerChangeRequests();
+      existingReqs.unshift(changeRequest);
+      await writeCustomerChangeRequests(existingReqs);
+
+      store.customerActivities.unshift({
+        id: `act_ccr_req_${randomUUID().slice(0, 8)}`,
+        customerId: customer.id,
+        type: "note",
+        content: `【提交资料变更审批】申请修改：${coreDiffs.map((d) => `${d.label}(${d.oldValue || "空"}→${d.newValue || "空"})`).join("；")}；原因：${changeRequest.reason}`,
+        operatorId: req.user!.id,
+        nextReminder: "",
+        createdAt: now
+      });
+
+      // 自动通知团队经理/管理员处理审批
+      const reviewers = store.users.filter((u) => u.teamId === req.user!.teamId && (u.role === "manager" || u.role === "admin"));
+      for (const mgr of reviewers.slice(0, 3)) {
+        store.todos.unshift({
+          id: `todo_ccr_${randomUUID().slice(0, 8)}`,
+          ownerId: mgr.id,
+          teamId: req.user!.teamId,
+          type: "customer",
+          title: `【客户资料变更待审】${customer.company}（${req.user!.name} 申请修改 ${coreDiffs.map((d) => d.label).join("/")}）`,
+          dueAt: now.slice(0, 10),
+          priority: "high",
+          related: customer.company,
+          customerId: customer.id,
+          createdAt: now,
+          done: false
+        });
+      }
+      await store.persist();
+      res.status(202).json({
+        customer: customerWithPipeline(customer, req.user!),
+        approvalSubmitted: true,
+        changeRequest,
+        message: "核心资料变更已提交经理审批，非核心跟进信息已保存"
+      });
+      return;
+    }
+
     const normalizedBody = { ...body } as Record<string, unknown>;
+    delete normalizedBody.submitForApproval;
+    delete normalizedBody.changeReason;
     if (body.companyFullName !== undefined) normalizedBody.billingName = body.companyFullName || customer.billingName || customer.company;
     else if (body.billingName !== undefined) normalizedBody.companyFullName = body.billingName || customer.companyFullName || customer.company;
     // 成交痕迹与状态保持一致：手动标记成交补 wonAt；改回未成交就清掉成交痕迹（wonByDealId 是商机锚点，跟着清）。

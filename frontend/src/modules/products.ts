@@ -55,9 +55,10 @@ function specSummaryHtml(p: Product): string {
  * 放不下就省略号（`title` 里留全文），绝不换行 —— 否则三列布局下每张卡高度都会飘。
  */
 function packLineHtml(p: Product): string {
+  const canSeeCost = hasIamCapability("product.manage");
   const bits: string[] = [];
-  if (p.costPrice != null) bits.push(`成本 ${numText(p.costPrice)} ${p.costCurrency || "CNY"}`);
-  if (p.tiersTax?.length) bits.push(`含税阶梯 ${p.tiersTax.join("/")}`);
+  if (canSeeCost && p.costPrice != null) bits.push(`成本 ${numText(p.costPrice)} ${p.costCurrency || "CNY"}`);
+  if (canSeeCost && p.tiersTax?.length) bits.push(`含税阶梯 ${p.tiersTax.join("/")}`);
   if (p.moq != null) bits.push(`MOQ ${numText(p.moq)}`);
   if (p.packWeight != null) bits.push(`G.W. ${numText(p.packWeight)}kg`);
   if (p.netWeight != null) bits.push(`N.W. ${numText(p.netWeight)}kg`);
@@ -526,11 +527,12 @@ export function openProductDrawer(p: Product) {
     cartonDim ? `<div><dt>外箱尺寸</dt><dd class="pc-mono">${cartonDim}</dd></div>` : "",
     ctn ? `<div><dt>装箱 / 体积</dt><dd class="pc-mono">${ctn}</dd></div>` : ""
   ].filter(Boolean).join("");
-  const hasCostInfo = Boolean(p.costPrice != null || p.tiersNoTax?.length || p.tiersTax?.length || p.moq != null || p.certifications);
+  const canSeeCost = hasIamCapability("product.manage");
+  const hasCostInfo = Boolean((canSeeCost && (p.costPrice != null || p.tiersNoTax?.length || p.tiersTax?.length)) || p.moq != null || p.certifications);
   const costRows = [
-    p.costPrice != null ? `<div><dt>出厂基准成本</dt><dd class="pc-mono">${formatNumber(p.costPrice)} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
-    p.tiersNoTax?.length ? `<div><dt>未税阶梯价</dt><dd class="pc-mono">${escapeHtml(p.tiersNoTax.join(" / "))} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
-    p.tiersTax?.length ? `<div><dt>含税阶梯价</dt><dd class="pc-mono">${escapeHtml(p.tiersTax.join(" / "))} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
+    canSeeCost && p.costPrice != null ? `<div><dt>出厂基准成本</dt><dd class="pc-mono">${formatNumber(p.costPrice)} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
+    canSeeCost && p.tiersNoTax?.length ? `<div><dt>未税阶梯价</dt><dd class="pc-mono">${escapeHtml(p.tiersNoTax.join(" / "))} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
+    canSeeCost && p.tiersTax?.length ? `<div><dt>含税阶梯价</dt><dd class="pc-mono">${escapeHtml(p.tiersTax.join(" / "))} ${escapeHtml(p.costCurrency || "CNY")}</dd></div>` : "",
     p.moq != null ? `<div><dt>最小起订量 MOQ</dt><dd class="pc-mono">${numText(p.moq)} ${escapeHtml(p.unit || "")}</dd></div>` : "",
     p.certifications ? `<div><dt>认证 / 合规</dt><dd>${escapeHtml(p.certifications)}</dd></div>` : ""
   ].filter(Boolean).join("");
@@ -927,8 +929,8 @@ export async function bulkDeleteProducts() {
 
 export async function importFilamentCatalog(button?: HTMLButtonElement) {
   const confirmed = await confirmAction({
-    title: "导入 / 同步 3D 打印耗材标准库（v6.6 · 91 SKU）",
-    message: "将同步最新 v6.6 标准库共 91 款产品（含 SC PETG 哑光、PVB、PA6-CF/PA12-CF 分开定价、PPA-CF/PPA-CF20、PA12 高韧性、POK 注塑颗粒及《TDS 物性.xlsx》关联摘要，汇率统一按 7 推算）。",
+    title: "导入 / 同步 3D 打印耗材标准库（v6.9 · A–Z 实盘库）",
+    message: "将同步最新 v6.9 标准库（含 100% 颜色两级 SKU、18 项 TDS 物性关联、实测 0 抛重箱规 34×23×42cm、默认汇率 6.65 及双轨毛利标签）。",
     consequences: [
       "新增未导入的 SKU，并自动将已有标准 FLM-* 产品的成本价、校准单色 SKU 及 TDS 摘要升级至 v6.6",
       "您自行创建的非 FLM-* 自定义产品完全不受影响，不会被覆盖"
