@@ -72,6 +72,25 @@ function extractAddress(raw) {
   return { email: "", name: "" };
 }
 
+function extractAllAddresses(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.flatMap(extractAllAddresses);
+  }
+  const single = extractAddress(raw);
+  return single.email ? [single] : [];
+}
+
+function getCorporateDomain(email) {
+  const at = (email || "").indexOf("@");
+  if (at <= 0) return "";
+  const d = email.slice(at + 1).toLowerCase();
+  if (/^(gmail|googlemail|yahoo|hotmail|outlook|live|icloud|me|qq|163|126|foxmail|proton|protonmail|gmx|web|wp|o2|interia|onet|seznam|t-online|orange|free|laposte|libero|virgilio)\./i.test(d)) {
+    return "";
+  }
+  return d;
+}
+
 const nextAllowed = new Map();
 async function runHostingerCli(cliDir, configPath, cliArgs) {
   const exe = path.join(cliDir, "hostinger-mail.exe");
@@ -156,8 +175,10 @@ async function main() {
       for (const f of targetFolders) {
         if (!f.messageCount) continue;
         const isSent = String(f.specialUse || "") === "\\Sent" || String(f.path || "").toLowerCase().includes("sent");
-        const msgs = await listFolderMessages(args.cliDir, configPath, mb.resourceId, f.path, cutoffMs);
-        console.log(`  [${mbAddr}] ${f.path}: 近 ${args.days} 天 ${msgs.length} 封`);
+        // 已发送文件夹至少回溯 90 天，确保老客户隔几周回复时，历史首封发信也能一并串上
+        const folderCutoffMs = isSent ? Math.min(cutoffMs, Date.now() - Math.max(args.days, 90) * 86_400_000) : cutoffMs;
+        const msgs = await listFolderMessages(args.cliDir, configPath, mb.resourceId, f.path, folderCutoffMs);
+        console.log(`  [${mbAddr}] ${f.path}: 扫描到 ${msgs.length} 封`);
         for (const m of msgs) {
           rawRecords.push({
             configPath,
@@ -172,8 +193,9 @@ async function main() {
     }
   }
 
-  // 1. 先找出所有在收件箱有真实人工来信的客户邮箱集合
+  // 1. 先找出所有在收件箱有真实人工来信的客户邮箱集合（含企业域名索引）
   const activeCustomerEmails = new Set();
+  const activeDomainToEmail = new Map();
   for (const r of rawRecords) {
     if (r.isSent) continue;
     const from = extractAddress(r.meta.from);
@@ -181,25 +203,63 @@ async function main() {
     if (!from.email || ownAddresses.has(from.email)) continue;
     if (isSystemNoise(from.email, subject)) continue;
     activeCustomerEmails.add(from.email);
-  }
-
-  // 2. 筛选出需要拉取正文并推送给 CRM 的双向往来邮件
-  const toSync = [];
-  for (const r of rawRecords) {
-    const from = extractAddress(r.meta.from);
-    const to = extractAddress(r.meta.to);
-    const subject = String(r.meta.subject || "");
-    if (!r.isSent) {
-      if (!from.email || ownAddresses.has(from.email) || isSystemNoise(from.email, subject)) continue;
-      toSync.push({ ...r, direction: "inbound", customerEmail: from.email, customerName: from.name, from, to });
-    } else {
-      if (!to.email || ownAddresses.has(to.email) || isSystemNoise(to.email, subject)) continue;
-      if (!args.includeAllSent && !activeCustomerEmails.has(to.email)) continue;
-      toSync.push({ ...r, direction: "outbound_muse", customerEmail: to.email, customerName: to.name, from, to });
+    const corpDomain = getCorporateDomain(from.email);
+    if (corpDomain && !activeDomainToEmail.has(corpDomain)) {
+      activeDomainToEmail.set(corpDomain, from.email);
     }
   }
 
-  console.log(`[Hostinger -> CRM] 发现真实互动客户 ${activeCustomerEmails.size} 位，匹配双向往来邮件 ${toSync.length} 封。`);
+  // 读取本地已同步缓存，避免对已入库邮件重复读取正文
+  const cacheFile = path.join(args.cliDir, "private", "synced-ids.json");
+  let syncedIdSet = new Set();
+  if (!args.dryRun) {
+    try {
+      const cached = JSON.parse(await fs.readFile(cacheFile, "utf8"));
+      if (Array.isArray(cached)) syncedIdSet = new Set(cached);
+    } catch {}
+  }
+
+  // 2. 筛选出需要拉取正文并推送给 CRM 的双向往来邮件（已发送同时检查 to + cc + 企业域名关联）
+  const toSync = [];
+  let skippedCached = 0;
+  for (const r of rawRecords) {
+    const from = extractAddress(r.meta.from);
+    const allRecipients = [...extractAllAddresses(r.meta.to), ...extractAllAddresses(r.meta.cc)];
+    const primaryTo = allRecipients[0] || { email: "", name: "" };
+    const subject = String(r.meta.subject || "");
+    const extId = String(r.meta.messageId || `hostinger:${r.mailboxId}:${r.folderPath}:${r.meta.uid}`);
+
+    if (!r.isSent) {
+      if (!from.email || ownAddresses.has(from.email) || isSystemNoise(from.email, subject)) continue;
+      if (syncedIdSet.has(extId)) { skippedCached++; continue; }
+      toSync.push({ ...r, extId, direction: "inbound", customerEmail: from.email, customerName: from.name, from, to: primaryTo });
+    } else {
+      let matchedCustomer = null;
+      for (const rec of allRecipients) {
+        if (!rec.email || ownAddresses.has(rec.email) || isSystemNoise(rec.email, subject)) continue;
+        if (activeCustomerEmails.has(rec.email)) {
+          matchedCustomer = { email: rec.email, name: rec.name };
+          break;
+        }
+        const d = getCorporateDomain(rec.email);
+        if (d && activeDomainToEmail.has(d)) {
+          matchedCustomer = { email: activeDomainToEmail.get(d), name: rec.name };
+          break;
+        }
+      }
+      if (!matchedCustomer) {
+        if (args.includeAllSent && primaryTo.email && !ownAddresses.has(primaryTo.email) && !isSystemNoise(primaryTo.email, subject)) {
+          matchedCustomer = primaryTo;
+        } else {
+          continue;
+        }
+      }
+      if (syncedIdSet.has(extId)) { skippedCached++; continue; }
+      toSync.push({ ...r, extId, direction: "outbound_muse", customerEmail: matchedCustomer.email, customerName: matchedCustomer.name, from, to: primaryTo });
+    }
+  }
+
+  console.log(`[Hostinger -> CRM] 发现真实互动客户 ${activeCustomerEmails.size} 位，本次待同步新邮件 ${toSync.length} 封（跳过已缓存 ${skippedCached} 封）。`);
   if (args.dryRun) {
     const byCustomer = new Map();
     for (const item of toSync) {
@@ -262,9 +322,15 @@ async function main() {
     }
     const json = await resp.json();
     totalOk += Number(json.succeeded || 0);
+    for (const ev of batch) {
+      if (ev.externalMessageId) syncedIdSet.add(ev.externalMessageId);
+    }
     console.log(`  已推送批次 ${Math.floor(i / 25) + 1}：成功 ${json.succeeded}/${batch.length}`);
   }
 
+  if (events.length > 0) {
+    await fs.writeFile(cacheFile, JSON.stringify([...syncedIdSet].slice(-20000)), "utf8").catch(() => undefined);
+  }
   console.log(`[Hostinger -> CRM] 同步完成！共成功同步 ${totalOk}/${events.length} 封邮件。`);
 }
 
