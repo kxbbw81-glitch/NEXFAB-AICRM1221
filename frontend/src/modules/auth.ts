@@ -122,8 +122,8 @@ export async function initLocalOneClickLogin(options: { auto?: boolean } = {}) {
   if (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost") {
     const emailEl = qs<HTMLInputElement>("#loginEmail");
     const passEl = qs<HTMLInputElement>("#loginPassword");
-    if (emailEl && !emailEl.value) emailEl.value = "admin@goodjob.com";
-    if (passEl && !passEl.value) passEl.value = "goodjob123";
+    if (emailEl && !emailEl.value) emailEl.value = "admin@nexfab3d.com";
+    if (passEl && !passEl.value) passEl.value = "admin";
   }
   await applyDesktopDefaultLogin();
   const button = qs<HTMLButtonElement>("#localLoginButton");
