@@ -52,6 +52,11 @@ import { startAutoReplyWorker } from "./auto-reply-service.js";
 import { registerAiComputeRoutes } from "./routes/ai-compute.js";
 // === CUSTOM START: muse-mail ===
 import { registerMuseMailRoutes } from "./routes/muse-mail.js";
+import { registerSamplesRoutes } from "./routes/samples.js";
+import { registerRepurchaseRoutes } from "./routes/repurchase.js";
+import { registerMorningBriefRoutes } from "./routes/morning-brief.js";
+import { registerQuoteGovernanceRoutes } from "./routes/quote-governance.js";
+import { registerTdsQaRoutes } from "./routes/tds-qa.js";
 // === CUSTOM END: muse-mail ===
 import { loadComputePreferences, loadComputeState } from "./ai-compute.js";
 
@@ -96,6 +101,11 @@ registerAutoReplyRoutes(app);
 registerAiComputeRoutes(app);
 // === CUSTOM START: muse-mail ===
 registerMuseMailRoutes(app);
+registerSamplesRoutes(app);
+registerRepurchaseRoutes(app);
+registerMorningBriefRoutes(app);
+registerQuoteGovernanceRoutes(app);
+registerTdsQaRoutes(app);
 // === CUSTOM END: muse-mail ===
 
 registerSwagger(app);

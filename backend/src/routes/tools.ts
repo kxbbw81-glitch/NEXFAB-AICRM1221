@@ -23,6 +23,9 @@ import { providerErrorFromUnknown } from "../provider-contract.js";
 import { syncOrderFulfillment } from "../order-service.js";
 import { recognizeTrackingCode } from "../shipment-ocr.js";
 import { trackCompute } from "../ai-compute.js";
+// === CUSTOM START: p1-quote-governance ===
+import { recordQuickQuoteGovernance } from "./quote-governance.js";
+// === CUSTOM END: p1-quote-governance ===
 // === CUSTOM START: filament-catalog ===
 import { FILAMENT_CATALOG_SEED } from "../filament-catalog-seed.js";
 // === CUSTOM END: filament-catalog ===
@@ -1246,6 +1249,18 @@ export function registerToolsRoutes(app: Express) {
 
     await store.persistQuickQuotes().catch((err) => console.error("quick quotes persist failed:", err));
 
+    // === CUSTOM START: p1-quote-governance ===
+    const governance = await recordQuickQuoteGovernance({
+      record,
+      rules: quickQuoteRulesForUser(user),
+      actorId: user.id,
+      actorName: user.name
+    }).catch((err) => {
+      console.error("quote governance snapshot/approval failed:", err);
+      return null;
+    });
+    // === CUSTOM END: p1-quote-governance ===
+
     // 自动沉淀客户或线索跟进时间线（同单号更新原地覆盖，不重复刷屏）
     let timelineTarget = "";
     if (body.recordTimeline) {
@@ -1309,7 +1324,8 @@ export function registerToolsRoutes(app: Express) {
       record,
       records: visibleQuickQuotes(user),
       timelineTarget,
-      convertedSampleLinked
+      convertedSampleLinked,
+      governance
     });
   }));
 

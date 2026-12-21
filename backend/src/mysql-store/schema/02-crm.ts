@@ -3,6 +3,8 @@ import { ensureCheckConstraint, ensureColumn, ensureDatetimePrecision, ensureInd
 // === CUSTOM START: quick-quote ===
 import { ensureQuickQuoteSchema } from "../quick-quote.js";
 import { ensureMuseMailSchema } from "../muse-mail.js";
+import { ensureSamplesSchema } from "../samples.js";
+import { ensureQuoteGovernanceSchema } from "../quote-governance.js";
 // === CUSTOM END: quick-quote ===
 import mysql from "mysql2/promise";
 
@@ -209,6 +211,8 @@ export async function ensureSchemaPart2(pool: mysql.Pool) {
   await ensureColumn(pool, "products", "certifications", "VARCHAR(200) NOT NULL DEFAULT ''");
   await ensureQuickQuoteSchema(pool);
   await ensureMuseMailSchema(pool);
+  await ensureSamplesSchema(pool);
+  await ensureQuoteGovernanceSchema(pool);
   // === CUSTOM END: export-pricing & quick-quote ===
   await pool.query(`CREATE TABLE IF NOT EXISTS shipments (
       id VARCHAR(64) PRIMARY KEY,

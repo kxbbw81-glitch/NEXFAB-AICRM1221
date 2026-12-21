@@ -163,6 +163,11 @@ import { disposeContainerLoad, renderContainerLoad } from "./modules/container-l
 import { renderQuickQuote } from "./modules/quick-quote";
 // === CUSTOM START: muse-mail ===
 import { renderMuseMail } from "./modules/muse-mail";
+import { renderMorningBrief } from "./modules/morning-brief";
+import { renderSamples } from "./modules/samples";
+import { renderRepurchase } from "./modules/repurchase";
+import { renderQuoteGovernance } from "./modules/quote-governance";
+import { renderTdsQa } from "./modules/tds-qa";
 // === CUSTOM END: muse-mail ===
 import { renderEmailReturnFlow } from "./modules/email-return-flow";
 import { isMailSectionView, loadMailCenter } from "./modules/view-chunks";
@@ -4787,6 +4792,21 @@ export function activateNavView(view: string, after?: () => void) {
   // === CUSTOM START: muse-mail ===
   if (view === "muse-mail") {
     void renderMuseMail();
+  }
+  if (view === "morning-brief") {
+    void renderMorningBrief();
+  }
+  if (view === "samples") {
+    void renderSamples();
+  }
+  if (view === "repurchase") {
+    void renderRepurchase();
+  }
+  if (view === "quote-governance") {
+    void renderQuoteGovernance();
+  }
+  if (view === "tds-qa") {
+    void renderTdsQa();
   }
   // === CUSTOM END: muse-mail ===
   if (view === "ai-agent") {

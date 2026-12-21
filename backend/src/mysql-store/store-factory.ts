@@ -10,6 +10,8 @@ import { loadAiModelConfigs, loadLeadSourceConfigs, loadLogs, loadMarketTradeObs
 // === CUSTOM START: quick-quote ===
 import { loadQuickQuoteRecords, mapQuickQuoteRecordRow, QUICK_QUOTE_SQL_COLUMNS } from "./quick-quote.js";
 import { createMysqlMuseMailRepository, setMuseMailRepository } from "./muse-mail.js";
+import { createMysqlSamplesRepository, setSamplesRepository } from "./samples.js";
+import { createMysqlQuoteGovernanceRepository, setQuoteGovernanceRepository } from "./quote-governance.js";
 // === CUSTOM END: quick-quote ===
 import { persistAll } from "./persist-all.js";
 import { ensureSchema } from "./schema/ensure.js";
@@ -229,6 +231,8 @@ export async function createMysqlStore(
   setMailCenterRepository(createMysqlMailCenterRepository(pool));
   // === CUSTOM START: muse-mail ===
   setMuseMailRepository(createMysqlMuseMailRepository(pool));
+  setSamplesRepository(createMysqlSamplesRepository(pool));
+  setQuoteGovernanceRepository(createMysqlQuoteGovernanceRepository(pool));
   // === CUSTOM END: muse-mail ===
   setFileRepository(new MysqlFileRepository(pool));
   setMailCenterSyncService(new MailCenterSyncService(pool, {
@@ -930,6 +934,8 @@ export async function createMysqlStore(
     setMailCenterRepository(null);
     // === CUSTOM START: muse-mail ===
     setMuseMailRepository(null);
+    setSamplesRepository(null);
+    setQuoteGovernanceRepository(null);
     // === CUSTOM END: muse-mail ===
     setMailCenterSyncService(null);
     setFileRepository(null);
