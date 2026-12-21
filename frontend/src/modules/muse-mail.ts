@@ -82,9 +82,22 @@ interface MuseOverviewResponse {
   threads: MuseMailThread[];
 }
 
+interface MuseMailOutboxItem {
+  id: string;
+  mailbox: string;
+  toEmail: string;
+  subject: string;
+  status: "pending" | "sent" | "failed";
+  errorMessage: string;
+  createdByName: string;
+  createdAt: string;
+  sentAt: string;
+}
+
 const mmState = {
   loading: false,
   analyzing: false,
+  sendingReply: false,
   isSupervisor: false,
   stats: {
     totalThreads: 0,
@@ -99,6 +112,7 @@ const mmState = {
   selectedThreadId: "",
   activeThread: null as MuseMailThread | null,
   activeMessages: [] as MuseMailMessage[],
+  activeOutbox: [] as MuseMailOutboxItem[],
   filterMailbox: "",
   filterGrade: "",
   filterStatus: "",
@@ -210,11 +224,15 @@ async function fetchThreadDetail(threadId: string) {
   if (!threadId) {
     mmState.activeThread = null;
     mmState.activeMessages = [];
+    mmState.activeOutbox = [];
     return;
   }
-  const data = await api<{ thread: MuseMailThread; messages: MuseMailMessage[] }>(`/api/muse-mail/threads/${encodeURIComponent(threadId)}`);
+  const data = await api<{ thread: MuseMailThread; messages: MuseMailMessage[]; outbox?: MuseMailOutboxItem[] }>(
+    `/api/muse-mail/threads/${encodeURIComponent(threadId)}`
+  );
   mmState.activeThread = data.thread;
   mmState.activeMessages = data.messages || [];
+  mmState.activeOutbox = data.outbox || [];
 }
 
 async function openMuseConfigModal() {
@@ -460,10 +478,26 @@ function renderPanelHtml() {
               `).join("")}
             </div>
             <div class="mm-composer">
-              <textarea id="mmNoteInput" placeholder="登记业务员人工回复内容或内部交接备注（提交后将自动切换为「人工接管」，防止 Muse 继续自动发信）..."></textarea>
+              ${mmState.activeOutbox.length ? `
+                <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11.5px;">
+                  ${mmState.activeOutbox.slice(0, 3).map((ob) => {
+                    const cls = ob.status === "sent" ? "grade-A" : ob.status === "failed" ? "alert" : "human";
+                    const label = ob.status === "sent" ? "已投递 Hostinger" : ob.status === "failed" ? `发送失败: ${ob.errorMessage || "未知错误"}` : "Hostinger 排队发送中...";
+                    return `<span class="mm-badge ${cls}">${escapeHtml(ob.mailbox)} → ${escapeHtml(label)}</span>`;
+                  }).join("")}
+                </div>
+              ` : ""}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input type="text" id="mmReplySubject" style="flex:1;min-width:220px;height:32px;font-size:12px;" placeholder="邮件主题" value="${escapeHtml(activeThread.subjectLatest.startsWith("Re:") ? activeThread.subjectLatest : `Re: ${activeThread.subjectLatest}`)}" />
+                <span style="font-size:11.5px;color:var(--muted,#64748b);">发件箱：<strong>${escapeHtml(activeThread.mailbox || "—")}</strong></span>
+              </div>
+              <textarea id="mmNoteInput" placeholder="输入回复给客户的邮件正文（点击「立即发送邮件」将通过 Hostinger 自动发给客户并切换为人工接管）..."></textarea>
               <div class="mm-composer-foot">
-                <small style="color:var(--muted,#64748b);">状态：${escapeHtml(activeThread.takeoverReason || (activeThread.takeoverStatus === "ai_active" ? "Muse 自动回复运行中" : "已人工接管"))}</small>
-                <button class="btn btn-primary" type="button" id="mmSubmitNoteBtn">登记人工回复并接管</button>
+                <small style="color:var(--muted,#64748b);">状态：${escapeHtml(activeThread.takeoverReason || (activeThread.takeoverStatus === "ai_active" ? "自动同步中" : "已人工接管"))}</small>
+                <div class="mm-actions">
+                  <button class="btn" type="button" id="mmSubmitNoteBtn">仅登记内部备注</button>
+                  <button class="btn btn-primary" type="button" id="mmSendRealReplyBtn" ${mmState.sendingReply ? "disabled" : ""}>${mmState.sendingReply ? "提交发送中..." : "立即发送邮件给客户"}</button>
+                </div>
               </div>
             </div>
           ` : `
@@ -657,6 +691,38 @@ function bindMuseEvents() {
 
   qs<HTMLButtonElement>("#mmGoQuoteBtn")?.addEventListener("click", () => {
     activateNavView("quick-quote");
+  });
+
+  qs<HTMLButtonElement>("#mmSendRealReplyBtn")?.addEventListener("click", async () => {
+    if (!mmState.activeThread || mmState.sendingReply) return;
+    const input = qs<HTMLTextAreaElement>("#mmNoteInput");
+    const subjEl = qs<HTMLInputElement>("#mmReplySubject");
+    const bodyText = input?.value.trim() || "";
+    const subject = subjEl?.value.trim() || "";
+    if (!bodyText) {
+      toast("请先输入要发送给客户的邮件正文");
+      return;
+    }
+    mmState.sendingReply = true;
+    renderPanelHtml();
+    try {
+      const res = await api<{ thread: MuseMailThread; messages: MuseMailMessage[]; outbox: MuseMailOutboxItem[] }>(
+        `/api/muse-mail/threads/${encodeURIComponent(mmState.activeThread.id)}/reply`,
+        {
+          method: "POST",
+          body: JSON.stringify({ subject, bodyText, mailbox: mmState.activeThread.mailbox })
+        }
+      );
+      mmState.activeThread = res.thread;
+      mmState.activeMessages = res.messages;
+      mmState.activeOutbox = res.outbox || [];
+      toast("已加入 Hostinger 发信队列，约 20 秒内自动投递给客户");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "发送邮件失败");
+    } finally {
+      mmState.sendingReply = false;
+      renderPanelHtml();
+    }
   });
 
   qs<HTMLButtonElement>("#mmSubmitNoteBtn")?.addEventListener("click", async () => {

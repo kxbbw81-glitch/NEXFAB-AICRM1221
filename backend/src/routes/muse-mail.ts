@@ -560,6 +560,34 @@ export function registerMuseMailRoutes(app: Express) {
     });
   }));
 
+  app.get("/api/muse/outbox/pending", asyncRoute(async (req: Request, res: Response) => {
+    const auth = await verifyMuseWebhookAuth(req);
+    if (!auth.ok) {
+      res.status(401).json({ ok: false, message: "鉴权失败，请检查 X-Muse-Token" });
+      return;
+    }
+    const repo = getMuseMailRepository();
+    const store = getStore();
+    const teamId = auth.config.defaultTeamId || store.users[0]?.teamId || "team_export";
+    const items = await repo.listPendingOutbox(teamId);
+    res.json({ ok: true, items });
+  }));
+
+  app.post("/api/muse/outbox/:id/result", asyncRoute(async (req: Request, res: Response) => {
+    const auth = await verifyMuseWebhookAuth(req);
+    if (!auth.ok) {
+      res.status(401).json({ ok: false, message: "鉴权失败，请检查 X-Muse-Token" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const status = String(req.body?.status || "").trim() === "sent" ? "sent" : "failed";
+    const errorMessage = String(req.body?.errorMessage || req.body?.error || "").trim();
+    const sentAt = status === "sent" ? (String(req.body?.sentAt || "").trim() || new Date().toISOString()) : "";
+    const repo = getMuseMailRepository();
+    await repo.updateOutboxStatus(id, status, errorMessage, sentAt);
+    res.json({ ok: true, id, status });
+  }));
+
   // =========================================================================
   // 二、供 CRM 内部白盒看板调用的接口（主管/管理员公开全部，业务员看自己）
   // =========================================================================
@@ -619,12 +647,88 @@ export function registerMuseMailRoutes(app: Express) {
     if (!canUserSeeThread(user, thread)) { res.status(403).json({ message: "无权查看该邮箱会话" }); return; }
 
     const messages = await repo.listMessagesByThread(thread.id);
+    const outbox = await repo.listOutboxByThread(thread.id);
     if (thread.unreadCount > 0) {
       thread.unreadCount = 0;
       await repo.upsertThread(thread);
     }
 
-    res.json({ thread, messages });
+    res.json({ thread, messages, outbox });
+  }));
+
+  app.post("/api/muse-mail/threads/:id/reply", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(String(req.params.id || ""));
+    if (!thread) { res.status(404).json({ message: "会话不存在" }); return; }
+    if (!canUserSeeThread(user, thread)) { res.status(403).json({ message: "无权操作该会话" }); return; }
+
+    const subject = String(req.body?.subject || "").trim() || (thread.subjectLatest.startsWith("Re:") ? thread.subjectLatest : `Re: ${thread.subjectLatest}`);
+    const bodyText = String(req.body?.bodyText || "").trim();
+    const mailbox = cleanEmail(req.body?.mailbox) || thread.mailbox;
+    if (!bodyText) { res.status(400).json({ message: "请填写邮件回复正文" }); return; }
+    if (!mailbox) { res.status(400).json({ message: "缺少发件邮箱地址" }); return; }
+
+    const now = new Date().toISOString();
+    const outboxId = `mout_${randomUUID().slice(0, 12)}`;
+    await repo.insertOutbox({
+      id: outboxId,
+      threadId: thread.id,
+      teamId: thread.teamId,
+      mailbox,
+      toEmail: thread.customerEmail,
+      ccEmails: [],
+      subject,
+      bodyText,
+      displayName: user.name || "",
+      status: "pending",
+      errorMessage: "",
+      createdBy: user.id,
+      createdByName: user.name,
+      createdAt: now,
+      sentAt: ""
+    });
+
+    const msg: MuseMailMessage = {
+      id: `mmsg_${randomUUID().slice(0, 12)}`,
+      threadId: thread.id,
+      teamId: thread.teamId,
+      mailbox,
+      externalMessageId: `crm-outbox:${outboxId}`,
+      externalThreadId: "",
+      direction: "outbound_human",
+      fromEmail: mailbox,
+      fromName: user.name,
+      toEmail: thread.customerEmail,
+      ccEmails: [],
+      subject,
+      bodyText,
+      bodyHtml: "",
+      museRuleName: "CRM 直接回复（Hostinger 发信队列）",
+      museDecision: `由 ${user.name} 在 CRM 直接发起回复，等待本机 Hostinger 通道投递`,
+      sentAt: now,
+      createdAt: now
+    };
+    await repo.insertMessage(msg);
+
+    thread.messageCount += 1;
+    thread.humanReplyCount += 1;
+    thread.lastDirection = "outbound_human";
+    thread.lastMessageAt = now;
+    thread.snippetLatest = bodyText.replace(/\s+/g, " ").slice(0, 260);
+    thread.takeoverStatus = "human_takeover";
+    thread.takeoverBy = user.name;
+    thread.takeoverAt = now;
+    thread.takeoverReason = `${user.name} 已通过 CRM 直接回复客户邮件`;
+    thread.updatedAt = now;
+    await repo.upsertThread(thread);
+
+    const messages = await repo.listMessagesByThread(thread.id);
+    const outbox = await repo.listOutboxByThread(thread.id);
+    res.json({ ok: true, outboxId, thread, messages, outbox });
   }));
 
   app.post("/api/muse-mail/threads/:id/analyze", requireAuth, asyncRoute(async (req: Request, res: Response) => {

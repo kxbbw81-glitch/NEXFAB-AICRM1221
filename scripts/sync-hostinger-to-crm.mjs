@@ -28,12 +28,14 @@ function parseArgs(argv) {
     days: 30,
     dryRun: false,
     includeAllSent: false,
+    outboxOnly: false,
     configs: ["mail-nexfab3d.yaml", "mail-shop.nexfab3d.yaml"]
   };
   for (let i = 2; i < argv.length; i++) {
     const k = argv[i];
     if (k === "--dry-run") args.dryRun = true;
     else if (k === "--include-all-sent") args.includeAllSent = true;
+    else if (k === "--outbox-only") args.outboxOnly = true;
     else if (k === "--crm-url" && argv[i + 1]) args.crmUrl = argv[++i].replace(/\/+$/, "");
     else if (k === "--token" && argv[i + 1]) args.token = argv[++i].trim();
     else if (k === "--days" && argv[i + 1]) args.days = Math.max(1, Number(argv[++i]) || 30);
@@ -137,11 +139,77 @@ async function listFolderMessages(cliDir, configPath, mailboxId, folderPath, cut
   return collected;
 }
 
+async function processOutboxQueue(args) {
+  const resp = await fetch(`${args.crmUrl}/api/muse/outbox/pending`, {
+    headers: { "X-Muse-Token": args.token }
+  });
+  if (!resp.ok) throw new Error(`拉取待发队列失败 HTTP ${resp.status}`);
+  const data = await resp.json();
+  const items = data.items || [];
+  if (!items.length) return 0;
+
+  // 建立 mailbox -> { configPath, resourceId } 映射
+  const mailboxMap = new Map();
+  for (const cfgName of args.configs) {
+    const configPath = path.join(args.cliDir, "private", cfgName);
+    try { await fs.access(configPath); } catch { continue; }
+    const acc = await runHostingerCli(args.cliDir, configPath, ["account", "current"]);
+    for (const mb of acc?.data?.mailboxes || []) {
+      if (mb.address && mb.resourceId) {
+        mailboxMap.set(String(mb.address).trim().toLowerCase(), { configPath, resourceId: mb.resourceId });
+      }
+    }
+  }
+
+  let sentCount = 0;
+  for (const item of items) {
+    const boxKey = String(item.mailbox || "").trim().toLowerCase();
+    const target = mailboxMap.get(boxKey);
+    try {
+      if (!target) throw new Error(`本机 HostingerCLI 未找到发件箱授权: ${boxKey}`);
+      const sendArgs = [
+        "send", "email", target.resourceId,
+        "--to", item.toEmail,
+        "--subject", item.subject || "(No Subject)",
+        "--text", item.bodyText || ""
+      ];
+      if (item.displayName) sendArgs.push("--displayname", item.displayName);
+      await runHostingerCli(args.cliDir, target.configPath, sendArgs);
+      await fetch(`${args.crmUrl}/api/muse/outbox/${encodeURIComponent(item.id)}/result`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Muse-Token": args.token },
+        body: JSON.stringify({ status: "sent", sentAt: new Date().toISOString() })
+      });
+      sentCount++;
+      console.log(`  [已发信] ${item.mailbox} -> ${item.toEmail} (${item.subject})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await fetch(`${args.crmUrl}/api/muse/outbox/${encodeURIComponent(item.id)}/result`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Muse-Token": args.token },
+        body: JSON.stringify({ status: "failed", errorMessage: msg.slice(0, 500) })
+      }).catch(() => undefined);
+      console.error(`  [发信失败] ${item.mailbox} -> ${item.toEmail}: ${msg}`);
+    }
+  }
+  return sentCount;
+}
+
 async function main() {
   const args = parseArgs(process.argv);
   if (!args.dryRun && !args.token) {
-    console.error("错误：请通过 --token <X-Muse-Token> 或环境变量 MUSE_WEBHOOK_SECRET 传入 CRM 密钥（可在 CRM「Muse 邮件 -> Muse 接入配置」里复制）。");
+    console.error("错误：请通过 --token <X-Muse-Token> 或环境变量 MUSE_WEBHOOK_SECRET 传入 CRM 密钥（可在 CRM「邮件协同 -> 同步密钥 / 接入配置」里复制）。");
     process.exit(1);
+  }
+
+  if (args.outboxOnly) {
+    const n = await processOutboxQueue(args);
+    if (n > 0) console.log(`[Hostinger Outbox] 本轮成功投递 ${n} 封邮件。`);
+    return;
+  }
+
+  if (!args.dryRun) {
+    await processOutboxQueue(args).catch((e) => console.error("[Outbox Warn]", e.message));
   }
 
   const cutoffMs = Date.now() - args.days * 86_400_000;

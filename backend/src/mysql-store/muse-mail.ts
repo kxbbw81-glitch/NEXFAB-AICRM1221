@@ -82,6 +82,26 @@ export async function ensureMuseMailSchema(pool: mysql.Pool): Promise<void> {
     INDEX idx_muse_msg_thread_sent(thread_id, sent_at),
     INDEX idx_muse_msg_ext_id(team_id, external_message_id)
   )`);
+
+  await pool.query(`CREATE TABLE IF NOT EXISTS muse_mail_outbox (
+    id VARCHAR(64) PRIMARY KEY,
+    thread_id VARCHAR(64) NOT NULL,
+    team_id VARCHAR(64) NOT NULL DEFAULT 'team_export',
+    mailbox VARCHAR(160) NOT NULL,
+    to_email VARCHAR(160) NOT NULL,
+    cc_emails_json JSON NULL,
+    subject VARCHAR(300) NOT NULL DEFAULT '',
+    body_text MEDIUMTEXT,
+    display_name VARCHAR(120) NOT NULL DEFAULT '',
+    status VARCHAR(24) NOT NULL DEFAULT 'pending',
+    error_message TEXT,
+    created_by VARCHAR(64) NOT NULL DEFAULT '',
+    created_by_name VARCHAR(100) NOT NULL DEFAULT '',
+    created_at DATETIME(3) NOT NULL,
+    sent_at DATETIME(3) NULL,
+    INDEX idx_muse_outbox_status(team_id, status, created_at),
+    INDEX idx_muse_outbox_thread(thread_id, created_at)
+  )`);
 }
 
 function iso(value: unknown): string {
@@ -154,6 +174,24 @@ function mapMessageRow(row: Record<string, any>): MuseMailMessage {
   };
 }
 
+export interface MuseMailOutboxItem {
+  id: string;
+  threadId: string;
+  teamId: string;
+  mailbox: string;
+  toEmail: string;
+  ccEmails: string[];
+  subject: string;
+  bodyText: string;
+  displayName: string;
+  status: "pending" | "sent" | "failed";
+  errorMessage: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  sentAt: string;
+}
+
 export interface MuseMailRepository {
   listThreads(teamId: string): Promise<MuseMailThread[]>;
   getThreadById(id: string): Promise<MuseMailThread | null>;
@@ -162,6 +200,10 @@ export interface MuseMailRepository {
   listMessagesByThread(threadId: string): Promise<MuseMailMessage[]>;
   findMessageByExternalId(teamId: string, externalMessageId: string): Promise<MuseMailMessage | null>;
   insertMessage(message: MuseMailMessage): Promise<void>;
+  insertOutbox(item: MuseMailOutboxItem): Promise<void>;
+  listPendingOutbox(teamId: string): Promise<MuseMailOutboxItem[]>;
+  listOutboxByThread(threadId: string): Promise<MuseMailOutboxItem[]>;
+  updateOutboxStatus(id: string, status: "sent" | "failed", errorMessage?: string, sentAt?: string): Promise<void>;
 }
 
 class MysqlMuseMailRepository implements MuseMailRepository {
@@ -327,11 +369,73 @@ class MysqlMuseMailRepository implements MuseMailRepository {
       ]
     );
   }
+
+  async insertOutbox(item: MuseMailOutboxItem): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO muse_mail_outbox (
+        id, thread_id, team_id, mailbox, to_email, cc_emails_json, subject, body_text,
+        display_name, status, error_message, created_by, created_by_name, created_at, sent_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        item.id, item.threadId, item.teamId, item.mailbox, item.toEmail,
+        JSON.stringify(item.ccEmails || []), item.subject.slice(0, 300), item.bodyText,
+        item.displayName.slice(0, 120), item.status, item.errorMessage || "",
+        item.createdBy, item.createdByName.slice(0, 100), mysqlDate(item.createdAt),
+        item.sentAt ? mysqlDate(item.sentAt) : null
+      ]
+    );
+  }
+
+  private mapOutboxRow(row: Record<string, any>): MuseMailOutboxItem {
+    return {
+      id: String(row.id),
+      threadId: String(row.thread_id),
+      teamId: String(row.team_id || "team_export"),
+      mailbox: String(row.mailbox || ""),
+      toEmail: String(row.to_email || ""),
+      ccEmails: parseJsonObjectSafe<string[]>(row.cc_emails_json, []),
+      subject: String(row.subject || ""),
+      bodyText: String(row.body_text || ""),
+      displayName: String(row.display_name || ""),
+      status: (row.status || "pending") as MuseMailOutboxItem["status"],
+      errorMessage: String(row.error_message || ""),
+      createdBy: String(row.created_by || ""),
+      createdByName: String(row.created_by_name || ""),
+      createdAt: iso(row.created_at) || new Date().toISOString(),
+      sentAt: iso(row.sent_at)
+    };
+  }
+
+  async listPendingOutbox(teamId: string): Promise<MuseMailOutboxItem[]> {
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      "SELECT * FROM muse_mail_outbox WHERE team_id = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 50",
+      [teamId]
+    );
+    return stored.map((r) => this.mapOutboxRow(r));
+  }
+
+  async listOutboxByThread(threadId: string): Promise<MuseMailOutboxItem[]> {
+    const stored = await queryRows<Record<string, any>>(
+      this.pool,
+      "SELECT * FROM muse_mail_outbox WHERE thread_id = ? ORDER BY created_at DESC LIMIT 20",
+      [threadId]
+    );
+    return stored.map((r) => this.mapOutboxRow(r));
+  }
+
+  async updateOutboxStatus(id: string, status: "sent" | "failed", errorMessage = "", sentAt = ""): Promise<void> {
+    await this.pool.query(
+      "UPDATE muse_mail_outbox SET status = ?, error_message = ?, sent_at = ? WHERE id = ?",
+      [status, errorMessage || "", sentAt ? mysqlDate(sentAt) : null, id]
+    );
+  }
 }
 
 class MemoryMuseMailRepository implements MuseMailRepository {
   private threads = new Map<string, MuseMailThread>();
   private messages = new Map<string, MuseMailMessage[]>();
+  private outbox = new Map<string, MuseMailOutboxItem>();
 
   async listThreads(teamId: string): Promise<MuseMailThread[]> {
     return [...this.threads.values()]
@@ -375,6 +479,31 @@ class MemoryMuseMailRepository implements MuseMailRepository {
     const list = this.messages.get(message.threadId) || [];
     list.push({ ...message });
     this.messages.set(message.threadId, list);
+  }
+
+  async insertOutbox(item: MuseMailOutboxItem): Promise<void> {
+    this.outbox.set(item.id, { ...item });
+  }
+
+  async listPendingOutbox(teamId: string): Promise<MuseMailOutboxItem[]> {
+    return [...this.outbox.values()]
+      .filter((i) => i.teamId === teamId && i.status === "pending")
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async listOutboxByThread(threadId: string): Promise<MuseMailOutboxItem[]> {
+    return [...this.outbox.values()]
+      .filter((i) => i.threadId === threadId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async updateOutboxStatus(id: string, status: "sent" | "failed", errorMessage = "", sentAt = ""): Promise<void> {
+    const existing = this.outbox.get(id);
+    if (!existing) return;
+    existing.status = status;
+    existing.errorMessage = errorMessage || "";
+    existing.sentAt = sentAt || "";
+    this.outbox.set(id, existing);
   }
 }
 
