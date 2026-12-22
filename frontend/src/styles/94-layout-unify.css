@@ -1,0 +1,237 @@
+/* === CUSTOM: Global Layout Unification (Full-Width + Horizontal & Vertical Alignment) ===
+   目标：消除全站各页面宽度不一（1080/1420/1440/1500/1540/1600/1680px）、
+   左右边距错位（双层 padding / 负边距偏移）以及上下不对齐（并排卡片高低不齐、筛选条控件错位）。
+   本文件在 styles/index.css 最末尾引入，不修改上游 CSS 源码，便于后续上游合并。 */
+
+/* 1. 统一主工作区画布与顶栏左右基准线（所有页面共享同一条左右边距线） */
+@media (min-width: 1181px) {
+  .topbar {
+    padding-inline: 24px;
+  }
+
+  .workspace {
+    width: 100%;
+    max-width: none;
+    margin-inline: 0;
+    padding: 16px 24px 28px;
+    box-sizing: border-box;
+  }
+}
+
+@media (min-width: 1181px) and (max-width: 1365px) {
+  .topbar {
+    padding-inline: 18px;
+  }
+
+  .workspace {
+    padding: 14px 18px 24px;
+  }
+}
+
+/* 2. 消除所有独立页面的窄容器 max-width 与居中缩窄（全站大小统一） */
+.view,
+.view.active {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  box-sizing: border-box;
+}
+
+#theme,
+#todo.todo-view,
+#lead-finder,
+#integration-center .integration-center,
+.approval-page,
+.ac-root,
+.tool-launch,
+.platform-head-row,
+.platform-tabs,
+.platform-content,
+.p0-wrap,
+.nf-cmd-wrap,
+.nf-wb-wrap,
+#muse-mail .mm-wrap,
+#quick-quote .qq-wrap {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  box-sizing: border-box;
+}
+
+/* 宽屏下 #lead-finder 同样跟随 .workspace 全宽，不再单独居中留白 */
+@media (min-width: 1720px) {
+  #lead-finder {
+    max-width: none;
+  }
+}
+
+/* 3. 消除视图级重复左右 padding 与负边距偏移（确保每个页面最左/最右严格对齐） */
+#dashboard.dashboard-v2 {
+  max-width: none;
+  margin: 0;
+  padding: 0 0 28px;
+  min-height: calc(100dvh - 108px);
+  background: transparent;
+  overflow: visible;
+}
+
+@media (min-width: 1181px) {
+  #dashboard.dashboard-v2 {
+    margin: 0;
+    padding: 0 0 28px;
+  }
+}
+
+#morning-brief,
+#samples,
+#repurchase,
+#quote-governance,
+#tds-qa,
+#followup-checklist,
+#muse-mail,
+#quick-quote {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0 0 24px;
+  box-sizing: border-box;
+}
+
+.tool-launch {
+  padding: 0 0 24px;
+}
+
+.platform-content {
+  padding: 16px 0 32px;
+}
+
+/* 全屏深色地图视图精准贴合 24px 工作区边距，不留缝 */
+@media (min-width: 1181px) {
+  #global-map {
+    margin: -16px -24px -28px;
+  }
+}
+
+@media (min-width: 1181px) and (max-width: 1365px) {
+  #global-map {
+    margin: -14px -18px -24px;
+  }
+}
+
+/* 4. 统一页头垂直对齐与间距（标题与右侧操作按钮垂直居中对齐） */
+.page-head,
+.p0-topbar,
+#muse-mail .mm-topbar,
+#quick-quote .qq-topbar,
+.approval-head,
+.od-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 0;
+}
+
+.page-head h1,
+.p0-topbar h1,
+#muse-mail .mm-topbar h1,
+#quick-quote .qq-topbar h1,
+.approval-head h1,
+.od-head h1 {
+  margin-top: 0;
+  line-height: 1.25;
+}
+
+.head-actions,
+.p0-actions,
+#muse-mail .mm-actions,
+#quick-quote .qq-topbar-controls,
+.approval-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 5. 统一上下对齐：多列网格卡片等高拉伸（顶边与底边严格齐平） */
+.nf-cmd-grid-2,
+.nf-cmd-grid-3,
+.nf-cmd-kpi-grid,
+.nf-mini-stat-row,
+.nf-reminder-grid,
+.p0-grid-2,
+.p0-kpis,
+.p0-kpis-5,
+#muse-mail .mm-kpis,
+#muse-mail .mm-board,
+#quick-quote .qq-kpi-strip,
+#quick-quote .qq-ledger-stats,
+.command-center,
+.dashboard-grid {
+  align-items: stretch;
+}
+
+/* 并排主卡片纵向铺满，底部齐平 */
+.nf-cmd-card,
+.p0-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.nf-cmd-card-body,
+.p0-card-body {
+  flex: 1;
+}
+
+/* KPI 指标卡等高且内容分布均衡 */
+.nf-cmd-kpi,
+.p0-kpi,
+#muse-mail .mm-kpi,
+#quick-quote .qq-kpi {
+  height: 100%;
+  align-content: space-between;
+  box-sizing: border-box;
+}
+
+/* 邮件协同三栏等高齐平 */
+@media (min-width: 1281px) {
+  #muse-mail .mm-panel {
+    height: clamp(560px, calc(100vh - 270px), 800px);
+    min-height: 560px;
+    max-height: none;
+  }
+}
+
+/* 6. 统一筛选条与工具栏控件高度与垂直居中（消除输入框/下拉/按钮高低错位） */
+.p0-filters,
+#muse-mail .mm-filters,
+.toolbar,
+.filter-bar {
+  align-items: center;
+}
+
+.p0-filters input[type="search"],
+.p0-filters input[type="text"],
+.p0-filters select,
+.p0-filters .btn,
+#muse-mail .mm-filters input[type="search"],
+#muse-mail .mm-filters input[type="text"],
+#muse-mail .mm-filters select,
+#muse-mail .mm-filters .btn {
+  height: 34px;
+  min-height: 34px;
+  box-sizing: border-box;
+  vertical-align: middle;
+}
+
+/* 7. 表格单元格统一垂直居中，消除同行文字/徽章/按钮高低漂移 */
+.nf-cmd-table th,
+.nf-cmd-table td,
+.p0-table th,
+.p0-table td,
+#quick-quote .qq-table th,
+#quick-quote .qq-table td {
+  vertical-align: middle;
+}

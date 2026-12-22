@@ -19,7 +19,7 @@
             <span>01 工作台</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
-            <button class="nav-secondary-button active" data-view="dashboard" title="角色工作台（已融合晨会简报与今日待办）"><span>角色工作台</span></button>
+            <button class="nav-secondary-button active" data-view="dashboard" title="外贸经营全景指挥工作台"><span>工作台</span></button>
             <button class="nav-secondary-button nav-secondary-count" data-view="approval-center" title="审批中心"><span>审批中心</span><em id="approvalNavCount" hidden>0</em></button>
           </div>
         </details>
@@ -164,8 +164,8 @@
           </div>
         </details>
 
-        <!-- 13 系统管理 (#5F5E5A 仅超级管理员可见，默认折叠；收归原文件中心/对接中心/集成中心/权限/日志) -->
-        <details class="nav-section nf-mod-section" data-nf-module="system" data-nf-roles="super_admin" style="--nf-mod-color:#5F5E5A;">
+        <!-- 13 系统管理 (#5F5E5A 公司管理员与超级管理员可见；收归原文件中心/对接中心/集成中心/权限/日志) -->
+        <details class="nav-section nf-mod-section" data-nf-module="system" data-nf-roles="management,super_admin" style="--nf-mod-color:#5F5E5A;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
             <span>13 系统管理</span><i class="nav-chevron"></i>

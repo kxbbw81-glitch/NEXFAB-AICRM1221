@@ -13,6 +13,7 @@ import { renderTodos, updateTodoChips } from "./dashboard";
 import { type Todo } from "./models";
 import { escapeHtml, qs } from "./shared";
 import { api, toast } from "./ui";
+import { renderCommandWorkbench } from "./workbench-command";
 
 export type FiveRoleCode = "super_admin" | "management" | "sales_manager" | "sales" | "finance";
 
@@ -599,6 +600,10 @@ function renderRoleExclusiveSection(
 // 主渲染函数：工作台测试版 v2
 // =========================================================================
 export async function renderNexfabWorkbenchBanner(): Promise<void> {
+  await renderCommandWorkbench();
+}
+
+export async function renderLegacyNexfabWorkbenchBannerUnused(): Promise<void> {
   const host = qs<HTMLElement>("#nexfabWorkbenchFusion");
   if (!host || !state.user) return;
 

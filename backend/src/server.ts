@@ -58,6 +58,7 @@ import { registerMorningBriefRoutes } from "./routes/morning-brief.js";
 import { registerQuoteGovernanceRoutes } from "./routes/quote-governance.js";
 // === CUSTOM START: finance-model ===
 import { registerFinanceModelRoutes } from "./routes/finance-model.js";
+import { registerWorkbenchCommandRoutes } from "./routes/workbench-command.js";
 // === CUSTOM END: finance-model ===
 import { registerTdsQaRoutes } from "./routes/tds-qa.js";
 // === CUSTOM END: muse-mail ===
@@ -110,6 +111,7 @@ registerMorningBriefRoutes(app);
 registerQuoteGovernanceRoutes(app);
 // === CUSTOM START: finance-model ===
 registerFinanceModelRoutes(app);
+registerWorkbenchCommandRoutes(app);
 // === CUSTOM END: finance-model ===
 registerTdsQaRoutes(app);
 // === CUSTOM END: muse-mail ===
