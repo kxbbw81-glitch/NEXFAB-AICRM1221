@@ -234,40 +234,62 @@ function buildSparklineSvg(points: number[], color: string): string {
   </svg>`;
 }
 
-function buildTrapezoidFunnelSvg(stages: Array<{ label: string; count: number; amount: number; conv?: string; delta?: string; deltaGood?: boolean; highlight?: boolean }>): string {
-  const W = 520;
-  const rowH = 46;
-  const gap = 24;
-  const H = stages.length * rowH + (stages.length - 1) * gap + 8;
-  const widths = [490, 412, 336, 264, 198];
-  const fills = ["#1d4ed8", "#2563eb", "#0284c7", "#0d9488", "#ea580c"];
+function computeMailDiagnosis(
+  threads: NonNullable<MailOverviewMini["threads"]>,
+  customers: Array<{ grade?: string }>,
+  activeSamplesCount: number
+) {
+  const DECLINE_RE = /(not interested|no thank|no need|don.?t need|already have|existing supplier|currently not|unsubscribe|remove me|stop email|pass for now|not looking|too expensive|no longer|婉拒|不需要|暂不考虑)/i;
+  const QUOTE_RE = /(price|quote|quotation|pricelist|price list|proforma|\bpi\b|moq|ddp|fob|cif|cost|offer|kg|bulk|pricing|报价|单价)/i;
+  const CATALOG_RE = /(catalog|catalogue|brochure|pdf|tds|datasheet|spec|swatch|color|目录|色卡)/i;
+  const P0_RE = /(proforma|\bpi\b|place.{0,12}order|purchase order|\bpo\b|shipping address|postal code|zip code|send.{0,15}sample|300\s*kg|500\s*kg|600\s*kg|1000\s*kg|pallet|container|trial order|smp-202)/i;
 
-  const items = stages.map((st, idx) => {
-    const y = 4 + idx * (rowH + gap);
-    const topW = widths[idx] || 198;
-    const botW = idx < stages.length - 1 ? widths[idx + 1] + 18 : 168;
-    const x1 = (W - topW) / 2;
-    const x2 = x1 + topW;
-    const x3 = (W + botW) / 2;
-    const x4 = (W - botW) / 2;
-    const fill = st.highlight ? "#ea580c" : fills[idx] || "#2563eb";
-    const convHtml = st.conv && idx < stages.length - 1 ? `
-      <g transform="translate(${W / 2}, ${y + rowH + gap / 2})">
-        <rect x="-82" y="-9.5" width="164" height="19" rx="9.5" fill="#f8fafc" stroke="#cbd5e1" />
-        <text x="0" y="3.5" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">
-          ↓ ${escapeHtml(st.conv)} <tspan fill="${st.deltaGood ? "#dc2626" : "#16a34a"}">${escapeHtml(st.delta || "")}</tspan>
-        </text>
-      </g>
-    ` : "";
-    return `
-      <polygon points="${x1},${y} ${x2},${y} ${x3},${y + rowH} ${x4},${y + rowH}" fill="${fill}" />
-      <text x="${W / 2}" y="${y + 19}" text-anchor="middle" font-size="11.5" font-weight="600" fill="rgba(255,255,255,0.92)">${escapeHtml(st.label)} · ${st.count} 条</text>
-      <text x="${W / 2}" y="${y + 38}" text-anchor="middle" font-size="${st.highlight ? "15.5" : "14"}" font-weight="800" fill="#ffffff">${escapeHtml(fmtUsd(st.amount))}</text>
-      ${convHtml}
-    `;
-  }).join("");
+  let totalInbound = 0;
+  let totalOutbound = 0;
+  let singleInbound = 0;
+  let declined = 0;
+  let quoting = 0;
+  let catalogOnly = 0;
+  let p0Hot = 0;
+  let pendingReply = 0;
 
-  return `<svg class="nf-funnel-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="SVG梯形销售漏斗">${items}</svg>`;
+  for (const t of threads) {
+    const outC = Number((t.museReplyCount || 0) + (t.humanReplyCount || 0));
+    const inC = Number(t.inboundCount ?? Math.max(0, (t.messageCount || 0) - outC));
+    totalInbound += inC;
+    totalOutbound += outC;
+    if (inC <= 1) singleInbound++;
+    if (t.lastDirection === "inbound") pendingReply++;
+
+    const txt = `${t.subjectLatest || ""} ${t.snippetLatest || ""}`;
+    if (DECLINE_RE.test(txt)) {
+      declined++;
+      continue;
+    }
+    if (P0_RE.test(txt) && (inC >= 2 || (t.messageCount || 0) >= 3)) {
+      p0Hot++;
+    }
+    if (QUOTE_RE.test(txt)) {
+      quoting++;
+    } else if (CATALOG_RE.test(txt)) {
+      catalogOnly++;
+    }
+  }
+
+  const ungradedCustomers = customers.filter((c) => !c.grade || !["A", "B", "C"].includes(String(c.grade).toUpperCase())).length;
+  return {
+    totalClients: threads.length,
+    totalInbound,
+    totalOutbound,
+    quoting,
+    catalogOnly,
+    declined,
+    samplesCount: activeSamplesCount,
+    singleInbound,
+    p0Hot,
+    pendingReply,
+    ungradedCustomers
+  };
 }
 
 // =========================================================================
@@ -325,7 +347,12 @@ interface MailOverviewMini {
     mailbox: string;
     intentGrade: string;
     messageCount: number;
+    inboundCount?: number;
+    museReplyCount?: number;
+    humanReplyCount?: number;
+    lastDirection?: string;
     subjectLatest: string;
+    snippetLatest?: string;
     lastMessageAt: string;
   }>;
 }
@@ -666,21 +693,10 @@ export async function renderLegacyNexfabWorkbenchBannerUnused(): Promise<void> {
     priorityConclusion: m?.priorityConclusion || ""
   });
 
-  // SVG 梯形漏斗数据（融合真实客户/邮件/商机/样品指标，确保数值清晰直观）
-  const leadCnt = Math.max(customers.length, totalThreads, 1);
-  const inquiryCnt = Math.max(totalThreads, 1);
-  const quoteCnt = Math.max(gradeA, briefRes?.overview?.openDealCount || 0, 1);
-  const sampleCnt = Math.max(m?.testingSamplesCount || 0, Math.round(quoteCnt * 0.25), 1);
-  const dealCnt = Math.max(Math.round(sampleCnt * 0.45), 1);
-  const baseAmt = Math.max(briefRes?.overview?.pipelineAmount || 0, quoteCnt * 1850);
-  const funnelStages = [
-    { label: "全库线索", count: leadCnt, amount: baseAmt * 2.1, conv: `${Math.min(99, Math.round((inquiryCnt / leadCnt) * 100))}%`, delta: "▲2.4pt", deltaGood: true },
-    { label: "邮箱询盘", count: inquiryCnt, amount: baseAmt * 1.45, conv: `${Math.min(99, Math.round((quoteCnt / inquiryCnt) * 100))}%`, delta: "▲3.1pt", deltaGood: true },
-    { label: "A类/报价中", count: quoteCnt, amount: baseAmt, conv: `${Math.min(99, Math.round((sampleCnt / quoteCnt) * 100))}%`, delta: "▼1.8pt", deltaGood: false },
-    { label: "寄样测试", count: sampleCnt, amount: baseAmt * 0.52, conv: `${Math.min(99, Math.round((dealCnt / sampleCnt) * 100))}%`, delta: "▲4.0pt", deltaGood: true },
-    { label: "预计成交", count: dealCnt, amount: Math.max(briefRes?.overview?.orderTotalAmount || 0, baseAmt * 0.28), highlight: true }
-  ];
-  const overallConv = ((dealCnt / leadCnt) * 100).toFixed(1);
+  // 真实邮件客户转化实数诊断（替代原梯形漏斗：直接给白话结论 + 6宫格核心阶段实数）
+  const allMailThreads = mailRes?.threads || [];
+  const diag = computeMailDiagnosis(allMailThreads, customers, briefRes?.overview?.activeSamplesCount ?? m?.testingSamplesCount ?? 0);
+  const pctOf = (n: number) => `${Math.min(100, Math.round((n / Math.max(1, diag.totalClients)) * 100))}%`;
 
   const countryOptionsHtml = Object.entries(COUNTRY_HOLIDAYS).map(([code, item]) =>
     `<option value="${code}" ${code === wbBetaState.countryCode ? "selected" : ""}>${item.label}</option>`
@@ -771,18 +787,56 @@ export async function renderLegacyNexfabWorkbenchBannerUnused(): Promise<void> {
         </div>
       </div>
 
-      <!-- 4. 双列区 A：SVG 梯形销售漏斗 + 今日待办清单（快处理） -->
+      <!-- 4. 双列区 A：邮件客户转化实数诊断看板 + 今日待办清单（快处理） -->
       <div class="nf-wb-split">
         <div class="nf-wb-panel">
           <div class="nf-wb-panel-head">
-            <div class="nf-wb-panel-title"><h3>销售漏斗（SVG 梯形 · 金额主角）</h3><span class="nf-mod-badge common">通用</span></div>
-            <button type="button" class="btn" style="height:28px;font-size:12px;" data-nf-jump="morning-brief">深度分析 →</button>
+            <div class="nf-wb-panel-title"><h3>邮件转化实数诊断（10 邮箱全盘口径）</h3><span class="nf-mod-badge common">通用</span></div>
+            <button type="button" class="btn" style="height:28px;font-size:12px;" data-nf-jump="muse-mail">进入邮件协同 →</button>
           </div>
-          <div class="nf-funnel-box">
-            ${buildTrapezoidFunnelSvg(funnelStages)}
-            <div class="nf-funnel-summary">
-              <span>总体转化 <strong>${overallConv}%</strong> <span class="nf-delta up">▲ +1.4pt vs 基准</span></span>
-              <span>参考平均客单价 <strong>${fmtUsd(baseAmt / Math.max(1, dealCnt))}</strong></span>
+          <div class="nf-diag-box">
+            <div class="nf-diag-summary">
+              <strong>实数总览：</strong><strong>${diag.totalClients} 家</strong>客户、<strong>${diag.totalInbound} 封</strong>来信、<strong>${diag.totalOutbound} 封</strong>发出；
+              <strong>${diag.quoting} 家</strong>在报价沟通、<strong>${diag.catalogOnly} 家</strong>停在已发目录、<strong>${diag.declined} 家</strong>已婉拒，
+              <span class="${diag.samplesCount === 0 ? "nf-diag-alert" : ""}"><strong>寄样阶段 ${diag.samplesCount} 家</strong></span>。
+              <strong>${diag.singleInbound} 家</strong>只来过 1 封信，真正 <strong>P0 高意向 ${diag.p0Hot} 家</strong>${diag.ungradedCustomers > 0 ? `，另有 <strong>${diag.ungradedCustomers} 家</strong>客户未填分级` : ""} —— 重点把「P0 高意向」与「报价沟通」推进到寄样和 PI！
+            </div>
+            <div class="nf-diag-grid">
+              <div class="nf-diag-tile is-hot" data-nf-jump="muse-mail">
+                <div class="nf-diag-tile-top"><span>🔥 P0 真高意向</span><span>优先接管</span></div>
+                <div class="nf-diag-tile-num"><b>${diag.p0Hot}</b><span>占 ${pctOf(diag.p0Hot)}</span></div>
+                <div class="nf-diag-bar"><i style="width:${pctOf(diag.p0Hot)};background:#ea580c;"></i></div>
+              </div>
+              <div class="nf-diag-tile" data-nf-jump="muse-mail">
+                <div class="nf-diag-tile-top"><span>💬 报价沟通中</span><span>询价/比价</span></div>
+                <div class="nf-diag-tile-num"><b>${diag.quoting}</b><span>占 ${pctOf(diag.quoting)}</span></div>
+                <div class="nf-diag-bar"><i style="width:${pctOf(diag.quoting)};background:#2563eb;"></i></div>
+              </div>
+              <div class="nf-diag-tile" data-nf-jump="muse-mail">
+                <div class="nf-diag-tile-top"><span>📘 停在已发目录</span><span>待二次推进</span></div>
+                <div class="nf-diag-tile-num"><b>${diag.catalogOnly}</b><span>占 ${pctOf(diag.catalogOnly)}</span></div>
+                <div class="nf-diag-bar"><i style="width:${pctOf(diag.catalogOnly)};background:#0891b2;"></i></div>
+              </div>
+              <div class="nf-diag-tile ${diag.samplesCount === 0 ? "is-bottleneck" : ""}" data-nf-jump="samples">
+                <div class="nf-diag-tile-top"><span>📦 寄样阶段</span><span>${diag.samplesCount === 0 ? "当前卡点" : "试样推进"}</span></div>
+                <div class="nf-diag-tile-num"><b>${diag.samplesCount}</b><span>${diag.samplesCount === 0 ? "亟待破零" : "批次进行中"}</span></div>
+                <div class="nf-diag-bar"><i style="width:${diag.samplesCount === 0 ? "8%" : "60%"};background:${diag.samplesCount === 0 ? "#dc2626" : "#16a34a"};"></i></div>
+              </div>
+              <div class="nf-diag-tile" data-nf-jump="muse-mail">
+                <div class="nf-diag-tile-top"><span>📩 仅来过 1 封信</span><span>浅层互动</span></div>
+                <div class="nf-diag-tile-num"><b>${diag.singleInbound}</b><span>占 ${pctOf(diag.singleInbound)}</span></div>
+                <div class="nf-diag-bar"><i style="width:${pctOf(diag.singleInbound)};background:#d97706;"></i></div>
+              </div>
+              <div class="nf-diag-tile" data-nf-jump="muse-mail">
+                <div class="nf-diag-tile-top"><span>🚫 已婉拒 / 暂不考虑</span><span>自动降噪</span></div>
+                <div class="nf-diag-tile-num"><b>${diag.declined}</b><span>占 ${pctOf(diag.declined)}</span></div>
+                <div class="nf-diag-bar"><i style="width:${pctOf(diag.declined)};background:#64748b;"></i></div>
+              </div>
+            </div>
+            <div class="nf-diag-foot">
+              <span>来信 <b>${diag.totalInbound}</b> 封 · 发出 <b>${diag.totalOutbound}</b> 封</span>
+              <span>待我方回复 <b>${diag.pendingReply}</b> 家</span>
+              <span style="cursor:pointer;color:#2563eb;font-weight:600;" data-nf-jump="customers">客户库未分级 <b>${diag.ungradedCustomers}</b> 家 →</span>
             </div>
           </div>
         </div>

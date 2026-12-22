@@ -12,17 +12,11 @@
 
       <!-- === CUSTOM: V3.12 外贸生命周期 12 组导航树 + 5 角色可见隔离与默认展开 === -->
       <nav class="nav" aria-label="主导航">
-        <!-- 01 工作台 (#185FA5 指挥层) -->
-        <details class="nav-section nf-mod-section" data-nf-module="workbench" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#185FA5;" open>
-          <summary class="nav-section-title">
-            <span class="nf-mod-dot"></span>
-            <span>01 工作台</span><i class="nav-chevron"></i>
-          </summary>
-          <div class="nav-secondary-grid">
-            <button class="nav-secondary-button active" data-view="dashboard" title="外贸经营全景指挥工作台"><span>工作台</span></button>
-            <button class="nav-secondary-button nav-secondary-count" data-view="approval-center" title="审批中心"><span>审批中心</span><em id="approvalNavCount" hidden>0</em></button>
-          </div>
-        </details>
+        <!-- 01 工作台 (#185FA5 指挥层 · 一级直达无二级导航，审批中心已移至工作台页内) -->
+        <button class="nav-section-title nf-mod-single active" type="button" data-view="dashboard" data-nf-module="workbench" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#185FA5;" title="外贸经营全景指挥工作台">
+          <span class="nf-mod-dot"></span>
+          <span>01 工作台</span>
+        </button>
 
         <!-- 02 获客中心 (#0F6E56 拓客转化) -->
         <details class="nav-section nf-mod-section" data-nf-module="acquisition" data-nf-roles="sales,sales_manager,management,super_admin" style="--nf-mod-color:#0F6E56;">
@@ -75,8 +69,8 @@
           </div>
         </details>
 
-        <!-- 06 沟通中心 (#0F6E56 拓客转化) -->
-        <details class="nav-section nf-mod-section" data-nf-module="comms" data-nf-roles="sales,sales_manager,management,super_admin" style="--nf-mod-color:#0F6E56;">
+        <!-- 06 沟通中心 (#0F6E56 拓客转化 · 默认展开，直达邮件协同与 WhatsApp) -->
+        <details class="nav-section nf-mod-section" data-nf-module="comms" data-nf-roles="sales,sales_manager,management,super_admin" style="--nf-mod-color:#0F6E56;" open>
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
             <span>06 沟通中心</span><i class="nav-chevron"></i>
@@ -135,6 +129,7 @@
             <span>10 财务经营</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
+            <button class="nav-secondary-button" data-view="data-screen" title="全业务线实时经营数据大屏（按角色隔离）"><span>数据大屏</span></button>
             <button class="nav-secondary-button" data-view="commission" title="提成与对账"><span>提成对账</span></button>
             <button class="nav-secondary-button" data-view="reports" title="经营报表"><span>经营报表</span></button>
             <button class="nav-secondary-button" data-view="morning-brief" title="深度经营简报"><span>深度简报</span></button>
@@ -202,5 +197,6 @@
 
         <!-- 隐藏保留原计数器挂载点，避免顶栏或后台角标更新脚本报空 -->
         <span id="todoNavCount" hidden>--</span>
+        <em id="approvalNavCount" hidden>0</em>
       </nav>
     </aside>

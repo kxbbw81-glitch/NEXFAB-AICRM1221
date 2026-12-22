@@ -444,34 +444,129 @@
   white-space: nowrap;
 }
 
-/* SVG 梯形漏斗 */
-.nf-funnel-box {
+/* 邮件转化实数诊断看板（替换原梯形漏斗，直观展示核心实数与转化卡点） */
+.nf-diag-box {
   display: grid;
+  gap: 10px;
+}
+
+.nf-diag-summary {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #2563eb;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #1e293b;
+}
+
+.nf-diag-summary strong {
+  color: #0f172a;
+}
+
+.nf-diag-summary .nf-diag-alert {
+  color: #dc2626;
+  font-weight: 800;
+}
+
+.nf-diag-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
-.nf-funnel-svg {
-  width: 100%;
-  height: auto;
-  display: block;
+.nf-diag-tile {
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  display: grid;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+  min-width: 0;
 }
 
-.nf-funnel-summary {
+.nf-diag-tile:hover {
+  transform: translateY(-1px);
+  border-color: #2f6bff;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+}
+
+.nf-diag-tile.is-hot {
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+
+.nf-diag-tile.is-bottleneck {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
+.nf-diag-tile-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.nf-diag-tile-num {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.nf-diag-tile-num b {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.nf-diag-tile.is-hot .nf-diag-tile-num b { color: #c2410c; }
+.nf-diag-tile.is-bottleneck .nf-diag-tile-num b { color: #dc2626; }
+
+.nf-diag-tile-num span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.nf-diag-bar {
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+
+.nf-diag-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.nf-diag-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 9px 12px;
+  padding: 8px 11px;
   border-radius: 9px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
-  font-size: 12.5px;
-  color: #334155;
+  font-size: 11.5px;
+  color: #475569;
 }
 
-.nf-funnel-summary strong {
-  font-size: 15px;
+.nf-diag-foot b {
   color: #0f172a;
 }
 
@@ -826,8 +921,30 @@
 .nf-atmo-country { display: inline-flex; align-items: center; gap: 5px; }
 .nf-atmo-country select { background: rgba(255,255,255,.1); color: #f8fafc; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 2px 6px; font-size: 11.5px; height: 24px; }
 .nf-atmo-country select option { color: #0f172a; }
-.nf-cmd-mini-btn { height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.12); color: #f8fafc; font-size: 11px; cursor: pointer; }
+.nf-cmd-mini-btn { height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.12); color: #f8fafc; font-size: 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .nf-cmd-mini-btn:hover { background: rgba(255,255,255,.22); }
+.nf-cmd-approval-btn { border-color: rgba(147,197,253,.45); background: rgba(37,99,235,.28); color: #e0f2fe; font-weight: 600; }
+.nf-cmd-approval-btn:hover { background: rgba(37,99,235,.45); }
+.nf-cmd-approval-btn.has-pending { border-color: rgba(251,191,36,.75); background: rgba(217,119,6,.32); color: #fef3c7; }
+.nf-cmd-approval-btn em { font-style: normal; padding: 0 5px; border-radius: 999px; background: #ef4444; color: #fff; font-size: 10px; line-height: 15px; font-weight: 700; }
+
+/* 侧栏无二级导航的一级直达按钮（01 工作台） */
+.sidebar .nav button.nf-mod-single {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sidebar .nav button.nf-mod-single > span:last-child { flex: 1; }
 
 .nf-cmd-kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .nf-cmd-kpi {
