@@ -48,6 +48,7 @@
             <button class="nav-secondary-button" data-view="customers" data-customer-outcome="open" title="客户档案（页内可切换未成交/已成交）"><span>客户档案</span></button>
             <button class="nav-secondary-button" data-view="customer-pool" title="客户公池"><span>客户公池</span></button>
             <button class="nav-secondary-button" data-view="global-map" title="客户地图与全球航线"><span>客户地图</span></button>
+            <button class="nav-secondary-button" data-view="maintenance-center" title="老客户自动维护与跟进规则"><span>自动维护</span></button>
           </div>
         </details>
 
@@ -96,6 +97,7 @@
             <button class="nav-secondary-button" data-view="products" title="产品库 (v6.9 89款3D耗材 · 两级颜色SKU · 实测箱规)"><span>产品库</span></button>
             <button class="nav-secondary-button" data-view="tds-qa" title="TDS 物性知识库问答"><span>TDS 问答</span></button>
             <button class="nav-secondary-button" data-view="knowledge" title="资料与案例维护"><span>资料与案例</span></button>
+            <button class="nav-secondary-button nav-secondary-count" data-view="file-center" title="业务文档与附件归档中心"><span>文件中心</span><em id="fileCenterNavBadge" hidden>0</em></button>
           </div>
         </details>
 
@@ -160,31 +162,41 @@
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="tools" title="名片OCR / 汇率换算 / 装箱计算 / HS速查"><span>外贸小工具</span></button>
             <button class="nav-secondary-button" data-view="daily-reports" title="团队日报"><span>团队日报</span></button>
-            <button class="nav-secondary-button" data-view="profile" title="个人设置"><span>个人设置</span></button>
+            <button class="nav-secondary-button" data-view="profile" title="个人资料与密码设置"><span>个人设置</span></button>
           </div>
         </details>
 
-        <!-- 13 系统管理 (#5F5E5A 公司管理员与超级管理员可见；收归原文件中心/对接中心/集成中心/权限/日志) -->
+        <!-- 13 系统管理 (#5F5E5A 公司管理员与超级管理员可见 · 精简去重为 3 组 8 项核心管理) -->
         <details class="nav-section nf-mod-section" data-nf-module="system" data-nf-roles="management,super_admin" style="--nf-mod-color:#5F5E5A;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
             <span>13 系统管理</span><i class="nav-chevron"></i>
           </summary>
-          <div class="nav-secondary-grid">
-            <button class="nav-secondary-button" data-view="member-management" title="成员管理"><span>成员管理</span></button>
-            <button class="nav-secondary-button" data-view="role-management" title="角色管理"><span>角色管理</span></button>
-            <button class="nav-secondary-button" data-view="ui-access" title="界面开通"><span>界面开通</span></button>
-            <button class="nav-secondary-button" data-view="ai-config" title="AI 模型配置"><span>AI 配置</span></button>
-            <button class="nav-secondary-button" data-view="ai-compute" title="算力中心"><span>算力中心</span></button>
-            <button class="nav-secondary-button" data-view="settings" title="系统设置"><span>系统设置</span></button>
-            <button class="nav-secondary-button" data-view="approval-workflows" title="审批设置"><span>审批设置</span></button>
-            <button class="nav-secondary-button" data-view="theme" title="外观主题"><span>外观主题</span></button>
-            <button class="nav-secondary-button" data-view="database-maintenance" title="数据库维护"><span>数据库维护</span></button>
-            <button class="nav-secondary-button" data-view="logs" title="系统日志"><span>系统日志</span></button>
-            <button class="nav-secondary-button" data-view="file-center" title="文件中心（附件归档）"><span>文件中心</span><em id="fileCenterNavBadge" hidden>0</em></button>
-            <button class="nav-secondary-button" data-view="exchange" title="对接中心（API报文）"><span>对接中心</span></button>
-            <button class="nav-secondary-button" data-view="integration-center" title="集成中心"><span>集成中心</span></button>
-            <button class="nav-secondary-button" data-view="maintenance-center" title="自动维护中心"><span>自动维护</span></button>
+          <div class="nf-sys-subgroups">
+            <div class="nf-sys-group">
+              <div class="nf-sys-group-label">组织与权限</div>
+              <div class="nav-secondary-grid">
+                <button class="nav-secondary-button" data-view="member-management" title="团队成员与账号生命周期管理"><span>成员管理</span></button>
+                <button class="nav-secondary-button" data-view="role-management" title="角色权限与模块访问控制（含界面授权）"><span>角色权限</span></button>
+              </div>
+            </div>
+            <div class="nf-sys-group">
+              <div class="nf-sys-group-label">系统与业务配置</div>
+              <div class="nav-secondary-grid">
+                <button class="nav-secondary-button" data-view="settings" title="公司抬头、汇率与全局业务参数"><span>系统设置</span></button>
+                <button class="nav-secondary-button" data-view="theme" title="界面风格与主题配色"><span>外观主题</span></button>
+                <button class="nav-secondary-button" data-view="approval-workflows" title="低毛利、单据与业务审批流配置"><span>审批流程</span></button>
+                <button class="nav-secondary-button" data-view="ai-config" title="大模型 API Key 与 AI 能力配置"><span>AI 模型</span></button>
+                <button class="nav-secondary-button" data-view="integration-center" title="邮箱、WhatsApp 与外部平台集成"><span>外部集成</span></button>
+              </div>
+            </div>
+            <div class="nf-sys-group">
+              <div class="nf-sys-group-label">运维与安全</div>
+              <div class="nav-secondary-grid">
+                <button class="nav-secondary-button" data-view="database-maintenance" title="MySQL 数据备份、归档与健康巡检"><span>数据备份</span></button>
+                <button class="nav-secondary-button" data-view="logs" title="登录记录与敏感操作审计日志"><span>审计日志</span></button>
+              </div>
+            </div>
           </div>
         </details>
 
