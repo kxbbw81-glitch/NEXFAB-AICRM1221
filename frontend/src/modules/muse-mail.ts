@@ -5,6 +5,7 @@
  */
 import { activateNavView, openModal, state } from "../prototype-api";
 import { prefillQuickQuoteFromMail } from "./quick-quote";
+import { detectMailDocRequests, generateDocumentFromTrigger, type CoreDocType } from "./doc-center-bridge";
 import { escapeHtml, qs } from "./shared";
 import { api, toast } from "./ui";
 
@@ -1201,6 +1202,32 @@ function renderPanelHtml() {
               </div>
             </div>
             <div class="mm-panel-body">
+              ${(() => {
+                const docHit = detectMailDocRequests(activeThread.subjectLatest, activeThread.snippetLatest, activeMessages);
+                if (!docHit.primary) return "";
+                const labelMap: Record<CoreDocType, string> = {
+                  QUOTATION: "报价单 QT",
+                  PI: "形式发票 PI",
+                  CONTRACT: "销售合同 SC",
+                  CI: "商业发票 CI",
+                  PL: "装箱单 PL"
+                };
+                return `
+                  <div class="mm-doc-trigger-bar">
+                    <div>
+                      <b>📄 检测到客户邮件要求出具：${docHit.types.map((t) => `【${labelMap[t]}】`).join(" / ")}</b>
+                      <small>系统将自动匹配该客户历史快速报价单的 SKU 与数量，一键带入「09 单证中心」（出 PL 自动剔除运费行）</small>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      ${docHit.types.map((dt) => `
+                        <button type="button" class="btn btn-primary nf-xs-btn" data-mm-gen-doc="${dt}">
+                          一键出 ${labelMap[dt]} →
+                        </button>
+                      `).join("")}
+                    </div>
+                  </div>
+                `;
+              })()}
               ${activeMessages.map((m, idx) => {
                 const showZh = Boolean(mmState.bilingualEnabled[activeThread.id]);
                 const tr = showZh ? mmState.translationsByMsgId[m.id] : undefined;
@@ -1620,6 +1647,21 @@ function bindMuseEvents() {
     } else {
       activateNavView("quick-quote");
     }
+  });
+
+  qs<HTMLElement>("#muse-mail")?.querySelectorAll<HTMLButtonElement>("[data-mm-gen-doc]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!mmState.activeThread) return;
+      const docType = (btn.dataset.mmGenDoc || "PL") as CoreDocType;
+      void generateDocumentFromTrigger({
+        docType,
+        threadId: mmState.activeThread.id,
+        company: mmState.activeThread.company,
+        customerName: mmState.activeThread.customerName,
+        customerEmail: mmState.activeThread.customerEmail,
+        country: mmState.activeThread.country
+      });
+    });
   });
 
   qs<HTMLButtonElement>("#mmSendRealReplyBtn")?.addEventListener("click", async () => {

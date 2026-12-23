@@ -1720,4 +1720,214 @@ export function registerMuseMailRoutes(app: Express) {
 
     res.json({ ok: true, threadId, thread });
   }));
+
+  // =========================================================================
+  // 三、系统设置 → 邮箱设置（企业邮箱池 + 常用服务商预设 + 10 个公司账号预置）
+  // =========================================================================
+  const MAILBOXES_KEY = "custom_company_mailboxes_v1";
+
+  interface CompanyMailboxItem {
+    id: string;
+    email: string;
+    displayName: string;
+    provider: string;
+    purpose: "customer_reply" | "prospecting" | "official" | "fulfillment";
+    smtpHost: string;
+    smtpPort: number;
+    smtpSecure: boolean;
+    imapHost: string;
+    imapPort: number;
+    imapSecure: boolean;
+    hasPassword: boolean;
+    passwordMasked?: string;
+    enabled: boolean;
+    notes: string;
+    updatedAt: string;
+  }
+
+  interface StoredMailboxItem extends Omit<CompanyMailboxItem, "hasPassword" | "passwordMasked"> {
+    password?: string;
+  }
+
+  const EMAIL_PROVIDER_PRESETS = [
+    { id: "hostinger", name: "Hostinger 企业邮局", smtpHost: "smtp.hostinger.com", smtpPort: 465, smtpSecure: true, imapHost: "imap.hostinger.com", imapPort: 993, imapSecure: true, tip: "支持 SSL 465/993，使用邮箱密码直接登录" },
+    { id: "aliyun_qiye", name: "阿里企业邮箱", smtpHost: "smtp.qiye.aliyun.com", smtpPort: 465, smtpSecure: true, imapHost: "imap.qiye.aliyun.com", imapPort: 993, imapSecure: true, tip: "需在阿里邮箱后台开启 POP/IMAP 并生成第三方客户端密码" },
+    { id: "tencent_exmail", name: "腾讯企业邮 / 企业微信邮箱", smtpHost: "smtp.exmail.qq.com", smtpPort: 465, smtpSecure: true, imapHost: "imap.exmail.qq.com", imapPort: 993, imapSecure: true, tip: "开启安全登录后请使用客户端专用密码" },
+    { id: "netease_qiye", name: "网易企业邮箱", smtpHost: "smtphz.qiye.163.com", smtpPort: 465, smtpSecure: true, imapHost: "imaphz.qiye.163.com", imapPort: 993, imapSecure: true, tip: "华东节点 smtphz / imaphz，开启客户端授权密码" },
+    { id: "feishu", name: "飞书企业邮箱", smtpHost: "smtp.feishu.cn", smtpPort: 465, smtpSecure: true, imapHost: "imap.feishu.cn", imapPort: 993, imapSecure: true, tip: "在飞书邮箱设置中生成第三方客户端专用密码" },
+    { id: "gmail", name: "Google Workspace / Gmail", smtpHost: "smtp.gmail.com", smtpPort: 465, smtpSecure: true, imapHost: "imap.gmail.com", imapPort: 993, imapSecure: true, tip: "需开启两步验证并生成 16 位 App Password" },
+    { id: "outlook", name: "Microsoft 365 / Outlook", smtpHost: "smtp.office365.com", smtpPort: 587, smtpSecure: false, imapHost: "outlook.office365.com", imapPort: 993, imapSecure: true, tip: "SMTP 使用 587 STARTTLS" },
+    { id: "zoho", name: "Zoho Mail", smtpHost: "smtp.zoho.com", smtpPort: 465, smtpSecure: true, imapHost: "imap.zoho.com", imapPort: 993, imapSecure: true, tip: "中国区可用 smtp.zoho.com.cn" },
+    { id: "qq", name: "QQ 邮箱", smtpHost: "smtp.qq.com", smtpPort: 465, smtpSecure: true, imapHost: "imap.qq.com", imapPort: 993, imapSecure: true, tip: "需在 QQ 邮箱设置开启 IMAP/SMTP 并获取授权码" },
+    { id: "custom", name: "自定义 SMTP / IMAP", smtpHost: "", smtpPort: 465, smtpSecure: true, imapHost: "", imapPort: 993, imapSecure: true, tip: "手动填写邮件服务器主机与端口" }
+  ];
+
+  function buildDefaultNexfabMailboxes(): StoredMailboxItem[] {
+    const now = new Date().toISOString();
+    const seeds: Array<{ email: string; displayName: string; purpose: CompanyMailboxItem["purpose"]; notes: string }> = [
+      { email: "xuwei@nexfab3d.com", displayName: "Xu Wei | NexFab", purpose: "customer_reply", notes: "主域名 · 核心客户跟进与回复" },
+      { email: "zhouguoquan@nexfab3d.com", displayName: "Zhou Guoquan | NexFab", purpose: "customer_reply", notes: "主域名 · 业务客户跟进" },
+      { email: "chenyuanfeng@nexfab3d.com", displayName: "Chen Yuanfeng | NexFab", purpose: "customer_reply", notes: "主域名 · 业务客户跟进" },
+      { email: "nexfab@nexfab3d.com", displayName: "NexFab Official", purpose: "official", notes: "主域名 · 公司官方总邮箱" },
+      { email: "liqinsu@nexfab3d.com", displayName: "Li Qinsu | NexFab", purpose: "customer_reply", notes: "主域名 · 业务客户跟进" },
+      { email: "lina@shop.nexfab3d.com", displayName: "Lina | NexFab", purpose: "prospecting", notes: "营销子域 · 海外获客与开发信" },
+      { email: "alex.miller@shop.nexfab3d.com", displayName: "Alex Miller | NexFab", purpose: "prospecting", notes: "营销子域 · 海外获客与开发信" },
+      { email: "sarah.jenkins@shop.nexfab3d.com", displayName: "Sarah Jenkins | NexFab", purpose: "prospecting", notes: "营销子域 · 海外获客与开发信" },
+      { email: "david.carter@shop.nexfab3d.com", displayName: "David Carter | NexFab", purpose: "prospecting", notes: "营销子域 · 海外获客与开发信" },
+      { email: "emily.brooks@shop.nexfab3d.com", displayName: "Emily Brooks | NexFab", purpose: "prospecting", notes: "营销子域 · 海外获客与开发信" }
+    ];
+    return seeds.map((s, idx) => ({
+      id: `mbx_nf_${idx + 1}`,
+      email: s.email,
+      displayName: s.displayName,
+      provider: "hostinger",
+      purpose: s.purpose,
+      smtpHost: "smtp.hostinger.com",
+      smtpPort: 465,
+      smtpSecure: true,
+      imapHost: "imap.hostinger.com",
+      imapPort: 993,
+      imapSecure: true,
+      enabled: true,
+      notes: s.notes,
+      updatedAt: now
+    }));
+  }
+
+  async function getOrInitMailboxes(): Promise<StoredMailboxItem[]> {
+    const stored = await readJsonSetting<StoredMailboxItem[] | null>(MAILBOXES_KEY, null);
+    if (Array.isArray(stored) && stored.length > 0) return stored;
+    const seeded = buildDefaultNexfabMailboxes();
+    await writeJsonSetting(MAILBOXES_KEY, seeded);
+    return seeded;
+  }
+
+  function toPublicMailbox(m: StoredMailboxItem): CompanyMailboxItem {
+    return {
+      id: m.id,
+      email: m.email,
+      displayName: m.displayName,
+      provider: m.provider,
+      purpose: m.purpose,
+      smtpHost: m.smtpHost,
+      smtpPort: m.smtpPort,
+      smtpSecure: m.smtpSecure,
+      imapHost: m.imapHost,
+      imapPort: m.imapPort,
+      imapSecure: m.imapSecure,
+      hasPassword: Boolean(m.password && m.password.trim()),
+      enabled: m.enabled,
+      notes: m.notes,
+      updatedAt: m.updatedAt
+    };
+  }
+
+  app.get("/api/settings/mailboxes", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可查看邮箱设置" });
+      return;
+    }
+    const list = await getOrInitMailboxes();
+    res.json({ ok: true, presets: EMAIL_PROVIDER_PRESETS, mailboxes: list.map(toPublicMailbox) });
+  }));
+
+  app.post("/api/settings/mailboxes", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可添加邮箱账号" });
+      return;
+    }
+    const email = cleanEmail(req.body?.email);
+    if (!email || !email.includes("@")) {
+      res.status(400).json({ message: "请填写有效的邮箱地址" });
+      return;
+    }
+    const list = await getOrInitMailboxes();
+    if (list.some((m) => m.email.toLowerCase() === email)) {
+      res.status(409).json({ message: `邮箱 ${email} 已存在` });
+      return;
+    }
+    const provider = String(req.body?.provider || "hostinger").trim();
+    const preset = EMAIL_PROVIDER_PRESETS.find((p) => p.id === provider) || EMAIL_PROVIDER_PRESETS[0];
+    const rawPurpose = String(req.body?.purpose || "customer_reply").trim();
+    const purpose: CompanyMailboxItem["purpose"] =
+      (["customer_reply", "prospecting", "official", "fulfillment"] as const).includes(rawPurpose as CompanyMailboxItem["purpose"])
+        ? (rawPurpose as CompanyMailboxItem["purpose"])
+        : "customer_reply";
+    const now = new Date().toISOString();
+    const item: StoredMailboxItem = {
+      id: `mbx_${randomUUID().slice(0, 10)}`,
+      email,
+      displayName: String(req.body?.displayName || email.split("@")[0]).trim(),
+      provider,
+      purpose,
+      smtpHost: String(req.body?.smtpHost || preset.smtpHost).trim(),
+      smtpPort: Number(req.body?.smtpPort || preset.smtpPort) || 465,
+      smtpSecure: typeof req.body?.smtpSecure === "boolean" ? req.body.smtpSecure : preset.smtpSecure,
+      imapHost: String(req.body?.imapHost || preset.imapHost).trim(),
+      imapPort: Number(req.body?.imapPort || preset.imapPort) || 993,
+      imapSecure: typeof req.body?.imapSecure === "boolean" ? req.body.imapSecure : preset.imapSecure,
+      password: String(req.body?.password || "").trim() || undefined,
+      enabled: req.body?.enabled !== false,
+      notes: String(req.body?.notes || "").trim(),
+      updatedAt: now
+    };
+    const next = [...list, item];
+    await writeJsonSetting(MAILBOXES_KEY, next);
+    res.json({ ok: true, mailbox: toPublicMailbox(item), mailboxes: next.map(toPublicMailbox) });
+  }));
+
+  app.put("/api/settings/mailboxes/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可修改邮箱账号" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const list = await getOrInitMailboxes();
+    const idx = list.findIndex((m) => m.id === id);
+    if (idx < 0) {
+      res.status(404).json({ message: "未找到该邮箱账号" });
+      return;
+    }
+    const prev = list[idx];
+    const now = new Date().toISOString();
+    const updated: StoredMailboxItem = {
+      ...prev,
+      displayName: req.body?.displayName !== undefined ? String(req.body.displayName || "").trim() : prev.displayName,
+      provider: req.body?.provider !== undefined ? String(req.body.provider || prev.provider).trim() : prev.provider,
+      purpose: req.body?.purpose !== undefined ? req.body.purpose : prev.purpose,
+      smtpHost: req.body?.smtpHost !== undefined ? String(req.body.smtpHost || "").trim() : prev.smtpHost,
+      smtpPort: req.body?.smtpPort !== undefined ? Number(req.body.smtpPort) || prev.smtpPort : prev.smtpPort,
+      smtpSecure: typeof req.body?.smtpSecure === "boolean" ? req.body.smtpSecure : prev.smtpSecure,
+      imapHost: req.body?.imapHost !== undefined ? String(req.body.imapHost || "").trim() : prev.imapHost,
+      imapPort: req.body?.imapPort !== undefined ? Number(req.body.imapPort) || prev.imapPort : prev.imapPort,
+      imapSecure: typeof req.body?.imapSecure === "boolean" ? req.body.imapSecure : prev.imapSecure,
+      password: req.body?.password ? String(req.body.password).trim() : prev.password,
+      enabled: typeof req.body?.enabled === "boolean" ? req.body.enabled : prev.enabled,
+      notes: req.body?.notes !== undefined ? String(req.body.notes || "").trim() : prev.notes,
+      updatedAt: now
+    };
+    list[idx] = updated;
+    await writeJsonSetting(MAILBOXES_KEY, list);
+    res.json({ ok: true, mailbox: toPublicMailbox(updated), mailboxes: list.map(toPublicMailbox) });
+  }));
+
+  app.delete("/api/settings/mailboxes/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可删除邮箱账号" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const list = await getOrInitMailboxes();
+    const next = list.filter((m) => m.id !== id);
+    await writeJsonSetting(MAILBOXES_KEY, next);
+    res.json({ ok: true, mailboxes: next.map(toPublicMailbox) });
+  }));
 }

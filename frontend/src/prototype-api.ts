@@ -165,6 +165,9 @@ import { renderQuickQuote } from "./modules/quick-quote";
 import { renderMuseMail } from "./modules/muse-mail";
 import { renderMorningBrief } from "./modules/morning-brief";
 import { renderDataScreen } from "./modules/data-screen";
+import { renderTradeTools } from "./modules/trade-tools";
+import { openDocumentCenterWithType, renderDocCenterBridge, type CoreDocType } from "./modules/doc-center-bridge";
+import { renderEmailSettingsSection } from "./modules/email-settings";
 import { bindLoginFiveRoleChips, renderFollowupChecklist, renderNexfabWorkbenchBanner } from "./modules/nexfab-workbench";
 import { renderSamples } from "./modules/samples";
 import { renderRepurchase } from "./modules/repurchase";
@@ -3550,6 +3553,10 @@ function installEvents() {
         state.supplierStatusFilter = (button.dataset.supplierStatus || "all") as AppState["supplierStatusFilter"];
         state.supplierPage = 1;
       }
+      if (button.dataset.view === "documents" && button.dataset.docType) {
+        openDocumentCenterWithType(button.dataset.docType as CoreDocType);
+        return;
+      }
       activateNavView(button.dataset.view || "dashboard");
     });
   });
@@ -4803,6 +4810,15 @@ export function activateNavView(view: string, after?: () => void) {
   }
   if (view === "data-screen") {
     void renderDataScreen();
+  }
+  if (view === "tools") {
+    renderTradeTools();
+  }
+  if (view === "documents") {
+    void renderDocCenterBridge();
+  }
+  if (view === "settings") {
+    void renderEmailSettingsSection();
   }
   if (view === "followup-checklist") {
     void renderFollowupChecklist();
