@@ -57,8 +57,24 @@ Push-Location $SourceDir
 try {
   $env:PUPPETEER_SKIP_DOWNLOAD = "true"
 
-  Invoke-External -Description "Root npm install" -Command {
-    & npm.cmd install --no-audit --no-fund
+  # Clean stale Windows workspace junctions before npm install to avoid EPERM symlink failures
+  Get-ChildItem -Path (Join-Path $SourceDir "node_modules") -Filter "goodjob-crm-*" -ErrorAction SilentlyContinue | ForEach-Object {
+    cmd.exe /c "rmdir `"$($_.FullName)`"" 2>$null | Out-Null
+  }
+
+  try {
+    Invoke-External -Description "Root npm install" -Command {
+      & npm.cmd install --no-audit --no-fund --prefer-offline
+    }
+  } catch {
+    Write-Log "Root npm install hit transient Windows EPERM/lock, retrying after clearing stale workspace links..."
+    Start-Sleep -Seconds 3
+    Get-ChildItem -Path (Join-Path $SourceDir "node_modules") -Filter "goodjob-crm-*" -ErrorAction SilentlyContinue | ForEach-Object {
+      cmd.exe /c "rmdir /s /q `"$($_.FullName)`"" 2>$null | Out-Null
+    }
+    Invoke-External -Description "Root npm install (retry)" -Command {
+      & npm.cmd install --no-audit --no-fund --prefer-offline
+    }
   }
 
   Invoke-External -Description "WhatsApp plugin npm install" -Command {
