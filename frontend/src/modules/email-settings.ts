@@ -83,14 +83,38 @@ const MUSE_PURPOSE_LABELS: Record<MuseExternalAccount["purpose"], string> = {
   monitor_only: "纯监听归档"
 };
 
+interface HostingerEnginePublic {
+  enabled: boolean;
+  intervalMinutes: number;
+  syncDays: number;
+  lastRunAt: string;
+  lastRunSummary: string;
+  activeTokenCount: number;
+  discoveredMailboxCount: number;
+  tokens: Array<{
+    id: string;
+    label: string;
+    tokenMasked: string;
+    hasToken: boolean;
+    enabled: boolean;
+    mailboxes: Array<{ resourceId: string; address: string }>;
+    lastSyncAt: string;
+    lastError: string;
+    totalSynced: number;
+  }>;
+}
+
 const esState = {
   tab: "mailboxes" as "mailboxes" | "muse" | "rules",
   presets: [] as EmailProviderPreset[],
   mailboxes: [] as CompanyMailbox[],
   museConfig: null as MuseConfig | null,
+  hostingerEngine: null as HostingerEnginePublic | null,
   selectedMuseAccId: "default",
   showAddMailbox: false,
   editingMailboxId: "",
+  showAddHostingerToken: false,
+  syncingHostinger: false,
   showAddMuseAcc: false,
   showAddRule: false
 };
@@ -100,13 +124,15 @@ export async function renderEmailSettingsSection(): Promise<void> {
   if (!host) return;
 
   try {
-    const [mbRes, museRes] = await Promise.all([
+    const [mbRes, museRes, hRes] = await Promise.all([
       api<{ ok: boolean; presets: EmailProviderPreset[]; mailboxes: CompanyMailbox[] }>("/api/settings/mailboxes"),
-      api<{ config: MuseConfig }>("/api/muse-mail/config").catch(() => null)
+      api<{ config: MuseConfig }>("/api/muse-mail/config").catch(() => null),
+      api<{ ok: boolean; engine: HostingerEnginePublic }>("/api/settings/hostinger-engine").catch(() => null)
     ]);
     esState.presets = mbRes?.presets || [];
     esState.mailboxes = mbRes?.mailboxes || [];
     esState.museConfig = museRes?.config || null;
+    esState.hostingerEngine = hRes?.engine || null;
     draw(host);
   } catch (err) {
     host.innerHTML = `
@@ -131,8 +157,62 @@ function draw(host: HTMLElement) {
     ? (esState.presets.find((p) => p.id === editingMbx.provider) || esState.presets[0])
     : esState.presets[0];
 
+  const he = esState.hostingerEngine;
+  const hostingerEngineCard = `
+    <div style="border:1px solid #bfdbfe;border-radius:11px;padding:12px 14px;background:linear-gradient(180deg,#eff6ff 0%,#ffffff 100%);display:grid;gap:10px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <b style="font-size:13.5px;color:#0f172a;">⚡ 服务器端 Hostinger 官方 Mail API 24小时自动收发引擎</b>
+            <span class="mm-badge ${he && he.activeTokenCount > 0 ? "grade-A" : "human"}">${he && he.activeTokenCount > 0 ? `云端在线 · 已接入 ${he.activeTokenCount} 个 Token / ${he.discoveredMailboxCount} 邮箱` : "未绑定 API Token"}</span>
+          </div>
+          <div class="mm-cfg-hint" style="margin-top:3px;">
+            直接在 CRM 后端调用 Hostinger Mail REST API（无需 Python SDK 或本机电脑常开）：每 3 分钟自动增量拉信 + 邮件协同点发送秒级直发。
+            ${he?.lastRunSummary ? `<br/>最近同步：<b>${escapeHtml(he.lastRunSummary)}</b>` : ""}
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn" id="esHostingerSyncNow" ${esState.syncingHostinger || !he?.activeTokenCount ? "disabled" : ""}>${esState.syncingHostinger ? "同步中..." : "立即云端同步"}</button>
+          <button type="button" class="btn primary" id="esToggleAddHToken">${esState.showAddHostingerToken ? "收起" : "+ 绑定 Hostinger API Token"}</button>
+        </div>
+      </div>
+
+      ${esState.showAddHostingerToken ? `
+        <div class="mm-cfg-form">
+          <div class="mm-cfg-form-grid">
+            <label><span>通道备注名称</span><input type="text" id="esHTokLabel" placeholder="如：nexfab3d.com 主域 / shop.nexfab3d.com 获客域" /></label>
+            <label><span>Hostinger Mail API Token *</span><input type="password" id="esHTokSecret" autocomplete="new-password" placeholder="粘贴 Hostinger 后台生成的 Mail API Token" /></label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="btn" id="esCancelAddHToken">取消</button>
+            <button type="button" class="btn primary" id="esSubmitAddHToken">验证并绑定 Token</button>
+          </div>
+        </div>
+      ` : ""}
+
+      ${he && he.tokens.length ? `
+        <div style="display:grid;gap:6px;">
+          ${he.tokens.map((t) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:#fff;border:1px solid #dbeafe;font-size:12px;">
+              <div>
+                <b>${escapeHtml(t.label)}</b>
+                <code style="margin-left:6px;font-size:11px;color:#475569;">${escapeHtml(t.tokenMasked)}</code>
+                <span class="mm-badge grade-B" style="margin-left:6px;">${t.mailboxes.length} 邮箱</span>
+                <span style="margin-left:6px;color:#64748b;">累计同步 ${t.totalSynced} 封</span>
+                ${t.lastError ? `<span class="mm-badge alert" style="margin-left:6px;">${escapeHtml(t.lastError)}</span>` : ""}
+                <div style="font-size:11px;color:#64748b;margin-top:2px;">${escapeHtml(t.mailboxes.map((m) => m.address).join(" · ") || "等待首次同步发现邮箱")}</div>
+              </div>
+              ${!t.id.startsWith("htok_env_") ? `<button type="button" class="btn btn-ghost danger nf-xs-btn" data-es-del-htok="${escapeHtml(t.id)}">移除</button>` : `<span class="mm-badge grade-C">环境变量</span>`}
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+    </div>
+  `;
+
   const mailboxesTabHtml = `
     <div style="display:grid;gap:12px;">
+      ${hostingerEngineCard}
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div style="font-size:12px;color:var(--muted,#64748b);">
           已配置 <b>${esState.mailboxes.length}</b> 个企业邮箱（含默认内置的 10 个 NexFab Hostinger 账号）；支持随时新增、点击「编辑」修改 SMTP/IMAP 与密码，并一键套用 10 大常用邮箱服务商参数。
@@ -383,6 +463,60 @@ function bindEvents(host: HTMLElement) {
   host.querySelectorAll<HTMLButtonElement>("[data-es-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       esState.tab = (btn.dataset.esTab || "mailboxes") as typeof esState.tab;
+      draw(host);
+    });
+  });
+
+  // Hostinger Native Cloud Sync Engine
+  qs<HTMLButtonElement>("#esToggleAddHToken", host)?.addEventListener("click", () => {
+    esState.showAddHostingerToken = !esState.showAddHostingerToken;
+    draw(host);
+  });
+  qs<HTMLButtonElement>("#esCancelAddHToken", host)?.addEventListener("click", () => {
+    esState.showAddHostingerToken = false;
+    draw(host);
+  });
+  qs<HTMLButtonElement>("#esSubmitAddHToken", host)?.addEventListener("click", async () => {
+    const apiToken = qs<HTMLInputElement>("#esHTokSecret", host)?.value.trim() || "";
+    const label = qs<HTMLInputElement>("#esHTokLabel", host)?.value.trim() || "";
+    if (!apiToken) { toast("请粘贴 Hostinger Mail API Token"); return; }
+    try {
+      const res = await api<{ ok: boolean; entry: { label: string; mailboxCount: number }; engine: HostingerEnginePublic }>(
+        "/api/settings/hostinger-engine/tokens",
+        { method: "POST", body: JSON.stringify({ label, apiToken }) }
+      );
+      esState.hostingerEngine = res.engine;
+      esState.showAddHostingerToken = false;
+      toast(`已验证并绑定「${res.entry.label}」，自动发现 ${res.entry.mailboxCount} 个邮箱`);
+      await renderEmailSettingsSection();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "验证 Hostinger Token 失败");
+    }
+  });
+  qs<HTMLButtonElement>("#esHostingerSyncNow", host)?.addEventListener("click", async () => {
+    if (esState.syncingHostinger) return;
+    esState.syncingHostinger = true;
+    draw(host);
+    try {
+      const res = await api<{ summary?: string; engine?: HostingerEnginePublic }>("/api/settings/hostinger-engine/sync", {
+        method: "POST",
+        body: JSON.stringify({ days: 3 })
+      });
+      if (res.engine) esState.hostingerEngine = res.engine;
+      toast(res.summary || "云端同步完成");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "云端同步失败");
+    } finally {
+      esState.syncingHostinger = false;
+      draw(host);
+    }
+  });
+  host.querySelectorAll<HTMLButtonElement>("[data-es-del-htok]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.esDelHtok || "";
+      const res = await api<{ engine: HostingerEnginePublic }>(`/api/settings/hostinger-engine/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+      esState.hostingerEngine = res.engine;
+      toast("已移除该 Hostinger API Token");
       draw(host);
     });
   });

@@ -7,6 +7,16 @@ import { analyzeMuseMailThread, generateMuseHumanReplyDraft, getDefaultMuseReply
 import { classifyInboundMail, classifyThreadMessages, computePendingReplySummary, dedupeSmpSuffix, getThreadMailType, isThreadDeclined } from "../muse-mail-classifier.js";
 import { detectMailLanguage, translateMail, type MailTranslateApiConfig } from "../mail-translate.js";
 import { getMuseMailRepository } from "../mysql-store/muse-mail.js";
+import {
+  addOrUpdateHostingerToken,
+  getOrInitHostingerEngineConfig,
+  isHostingerSyncInFlight,
+  runHostingerMailSyncOnce,
+  saveHostingerEngineConfig,
+  sendViaHostingerApi,
+  startHostingerMailScheduler,
+  toPublicEngineView
+} from "../hostinger-mail-engine.js";
 import { asyncRoute } from "../server-core.js";
 import { getStore } from "../store.js";
 import type {
@@ -1336,6 +1346,14 @@ export function registerMuseMailRoutes(app: Express) {
     };
 
     const outboxId = `mout_${randomUUID().slice(0, 12)}`;
+    const directSend = await sendViaHostingerApi({
+      mailbox,
+      toEmail,
+      ccEmails: [],
+      subject,
+      bodyText
+    });
+    const outboxStatus = directSend.ok ? "sent" : "pending";
     await repo.insertOutbox({
       id: outboxId,
       threadId: thread.id,
@@ -1346,12 +1364,12 @@ export function registerMuseMailRoutes(app: Express) {
       subject,
       bodyText,
       displayName: user.name || "",
-      status: "pending",
-      errorMessage: "",
+      status: outboxStatus,
+      errorMessage: directSend.attempted && !directSend.ok ? (directSend.error || "") : "",
       createdBy: user.id,
       createdByName: user.name,
       createdAt: now,
-      sentAt: ""
+      sentAt: directSend.ok ? now : ""
     });
 
     await repo.insertMessage({
@@ -1400,13 +1418,38 @@ export function registerMuseMailRoutes(app: Express) {
     res.json({ ok: true });
   }));
 
-  app.post("/api/muse-mail/sync-now", requireAuth, asyncRoute(async (_req: Request, res: Response) => {
+  app.post("/api/muse-mail/sync-now", requireAuth, asyncRoute(async (req: Request, res: Response) => {
     const nowMs = Date.now();
     const prevMs = lastSyncTriggerAt ? Date.parse(lastSyncTriggerAt) : 0;
-    if (syncNowInFlight || (prevMs && nowMs - prevMs < 15_000)) {
-      res.json({ ok: true, triggered: false, message: "同步正在进行中，请 15 秒后再试", syncRunning: syncNowInFlight });
+    if (syncNowInFlight || isHostingerSyncInFlight() || (prevMs && nowMs - prevMs < 10_000)) {
+      res.json({ ok: true, triggered: false, message: "同步正在进行中，请稍候 10 秒再试", syncRunning: true });
       return;
     }
+
+    lastSyncTriggerAt = new Date().toISOString();
+    const days = Math.max(1, Math.min(30, Number(req.body?.days || 3)));
+    const engineCfg = await getOrInitHostingerEngineConfig();
+    if (engineCfg.tokens.some((t) => t.enabled && t.apiToken)) {
+      const config = await getOrInitMuseConfig();
+      const result = await runHostingerMailSyncOnce({
+        days,
+        ingest: async (ev) => {
+          const out = await ingestSingleMuseEvent({ ...ev, _skipAutoAnalyze: false }, config, null);
+          return { duplicated: out.duplicated, threadId: out.thread?.id };
+        },
+        onHeartbeat: (iso) => { lastSyncHeartbeatAt = iso; }
+      });
+      res.json({
+        ok: result.ok,
+        triggered: true,
+        mode: "native_hostinger_api",
+        syncedCount: result.syncedCount,
+        mailboxCount: result.mailboxCount,
+        message: result.summary
+      });
+      return;
+    }
+
     const here = path.dirname(fileURLToPath(import.meta.url));
     const scriptCandidates = [
       path.resolve(here, "../../../scripts/sync-hostinger-to-crm.mjs"),
@@ -1414,11 +1457,10 @@ export function registerMuseMailRoutes(app: Express) {
       path.resolve(process.cwd(), "scripts/sync-hostinger-to-crm.mjs")
     ];
     const scriptPath = scriptCandidates.find((p) => existsSync(p));
-    lastSyncTriggerAt = new Date().toISOString();
 
     if (scriptPath && process.env.HOSTINGER_API_TOKEN) {
       syncNowInFlight = true;
-      const child = spawn(process.execPath, [scriptPath, "--once", "--days", "3"], {
+      const child = spawn(process.execPath, [scriptPath, "--once", "--days", String(days)], {
         env: { ...process.env },
         stdio: "ignore",
         windowsHide: true
@@ -1430,7 +1472,7 @@ export function registerMuseMailRoutes(app: Express) {
       child.on("error", () => {
         syncNowInFlight = false;
       });
-      res.json({ ok: true, triggered: true, mode: "server_script", message: "已触发服务器端 15 邮箱即时同步，约 10–20 秒后自动刷新数据" });
+      res.json({ ok: true, triggered: true, mode: "server_script", message: "已触发服务器端邮箱即时同步，约 10–20 秒后自动刷新数据" });
       return;
     }
 
@@ -1439,8 +1481,8 @@ export function registerMuseMailRoutes(app: Express) {
       triggered: false,
       mode: "daemon_poll",
       message: lastSyncHeartbeatAt
-        ? "同步守护进程在线（每 20 秒轮询发信、每 2 分钟增量拉信），已刷新最新数据"
-        : "已刷新最新数据（提示：如需页面一键触发拉信，请确认 LM-01 上 GoodJobMailSync 常驻服务运行中）"
+        ? "同步守护进程在线，已刷新最新数据"
+        : "已刷新最新数据（提示：请在「系统设置 → 邮箱设置」绑定 Hostinger API Token，即可让服务器 24 小时自动同步与秒发）"
     });
   }));
 
@@ -1485,6 +1527,14 @@ export function registerMuseMailRoutes(app: Express) {
     const substituteReason = String(req.body?.substituteReason || "").trim();
     const ownerLabel = thread.ownerName || thread.ownerId || "原负责人";
     const outboxId = `mout_${randomUUID().slice(0, 12)}`;
+    const directSend = await sendViaHostingerApi({
+      mailbox,
+      toEmail: thread.customerEmail,
+      ccEmails: [],
+      subject,
+      bodyText
+    });
+    const outboxStatus = directSend.ok ? "sent" : "pending";
     await repo.insertOutbox({
       id: outboxId,
       threadId: thread.id,
@@ -1495,12 +1545,12 @@ export function registerMuseMailRoutes(app: Express) {
       subject,
       bodyText,
       displayName: user.name || "",
-      status: "pending",
-      errorMessage: "",
+      status: outboxStatus,
+      errorMessage: directSend.attempted && !directSend.ok ? (directSend.error || "") : "",
       createdBy: user.id,
       createdByName: isSubstitute ? `${user.name}（代 ${ownerLabel}）` : user.name,
       createdAt: now,
-      sentAt: ""
+      sentAt: directSend.ok ? now : ""
     });
 
     const msg: MuseMailMessage = {
@@ -2383,4 +2433,110 @@ export function registerMuseMailRoutes(app: Express) {
     await writeJsonSetting(MAILBOXES_KEY, next);
     res.json({ ok: true, mailboxes: next.map(toPublicMailbox) });
   }));
+
+  // =========================================================================
+  // 四、服务器端原生 Hostinger Mail API 24小时自动同步引擎配置接口
+  // =========================================================================
+  app.get("/api/settings/hostinger-engine", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可查看 Hostinger 云端同步引擎" });
+      return;
+    }
+    const cfg = await getOrInitHostingerEngineConfig();
+    res.json({ ok: true, engine: toPublicEngineView(cfg), syncRunning: isHostingerSyncInFlight() });
+  }));
+
+  app.post("/api/settings/hostinger-engine/tokens", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可绑定 Hostinger API Token" });
+      return;
+    }
+    const apiToken = String(req.body?.apiToken || "").trim();
+    const label = String(req.body?.label || "").trim();
+    if (!apiToken) {
+      res.status(400).json({ message: "请填写 Hostinger Mail API Token" });
+      return;
+    }
+    try {
+      const { config, entry } = await addOrUpdateHostingerToken({ label, apiToken, enabled: true });
+      // 自动把发现的邮箱合并进企业邮箱池（避免重复）
+      const existing = await getOrInitMailboxes();
+      let changed = false;
+      const now = new Date().toISOString();
+      for (const mb of entry.mailboxes) {
+        if (!existing.some((x) => x.email.toLowerCase() === mb.address.toLowerCase())) {
+          existing.push({
+            id: `mbx_h_${randomUUID().slice(0, 8)}`,
+            email: mb.address,
+            displayName: mb.address.split("@")[0],
+            provider: "hostinger",
+            purpose: mb.address.includes("shop.") ? "prospecting" : "customer_reply",
+            smtpHost: "smtp.hostinger.com",
+            smtpPort: 465,
+            smtpSecure: true,
+            imapHost: "imap.hostinger.com",
+            imapPort: 993,
+            imapSecure: true,
+            enabled: true,
+            notes: `Hostinger API 自动发现 (${entry.label})`,
+            updatedAt: now
+          });
+          changed = true;
+        }
+      }
+      if (changed) await writeJsonSetting(MAILBOXES_KEY, existing);
+      res.json({ ok: true, entry: { id: entry.id, label: entry.label, mailboxCount: entry.mailboxes.length }, engine: toPublicEngineView(config) });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: `Hostinger API 验证失败：${err instanceof Error ? err.message : String(err)}` });
+    }
+  }));
+
+  app.delete("/api/settings/hostinger-engine/tokens/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可删除 Token" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const cfg = await getOrInitHostingerEngineConfig();
+    cfg.tokens = cfg.tokens.filter((t) => t.id !== id);
+    await saveHostingerEngineConfig(cfg);
+    res.json({ ok: true, engine: toPublicEngineView(cfg) });
+  }));
+
+  app.post("/api/settings/hostinger-engine/sync", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可手动触发云端同步" });
+      return;
+    }
+    const days = Math.max(1, Math.min(30, Number(req.body?.days || 3)));
+    const config = await getOrInitMuseConfig();
+    const result = await runHostingerMailSyncOnce({
+      days,
+      ingest: async (ev) => {
+        const out = await ingestSingleMuseEvent({ ...ev, _skipAutoAnalyze: false }, config, null);
+        return { duplicated: out.duplicated, threadId: out.thread?.id };
+      },
+      onHeartbeat: (iso) => { lastSyncHeartbeatAt = iso; }
+    });
+    const fresh = await getOrInitHostingerEngineConfig();
+    res.json({ ...result, engine: toPublicEngineView(fresh) });
+  }));
+
+  // 启动服务器端 24 小时 Hostinger Mail API 增量同步调度器
+  startHostingerMailScheduler({
+    ingest: async (ev) => {
+      const config = await getOrInitMuseConfig();
+      const out = await ingestSingleMuseEvent({ ...ev, _skipAutoAnalyze: false }, config, null);
+      return { duplicated: out.duplicated, threadId: out.thread?.id };
+    },
+    onHeartbeat: (iso) => { lastSyncHeartbeatAt = iso; }
+  });
 }
