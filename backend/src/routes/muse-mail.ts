@@ -782,7 +782,24 @@ export function registerMuseMailRoutes(app: Express) {
       return true;
     });
 
-    const mailboxes = [...new Set(visible.map((t) => t.mailbox).filter(Boolean))].sort();
+    const configuredMailboxes = await getOrInitMailboxes().catch(() => []);
+    const allowedConfiguredEmails = configuredMailboxes
+      .filter((m) => m.enabled && m.email)
+      .filter((m) => {
+        if (isSupervisorRole(user.role)) return true;
+        const myBoxes = [user.email, user.outboundEmail, user.smtpUser, user.imapUser]
+          .map((x) => (x || "").trim().toLowerCase())
+          .filter(Boolean);
+        return myBoxes.includes(m.email.toLowerCase());
+      })
+      .map((m) => m.email.toLowerCase());
+
+    const mailboxes = [
+      ...new Set([
+        ...allowedConfiguredEmails,
+        ...visible.map((t) => (t.mailbox || "").trim().toLowerCase()).filter(Boolean)
+      ])
+    ].sort();
     const todayPrefix = new Date().toISOString().slice(0, 10);
     const recentOutbox = await repo.listRecentOutbox(user.teamId, 120);
     const totalOutboundCount = visible.reduce((sum, t) => sum + t.museReplyCount + t.humanReplyCount, 0);
