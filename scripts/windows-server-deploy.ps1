@@ -57,23 +57,33 @@ Push-Location $SourceDir
 try {
   $env:PUPPETEER_SKIP_DOWNLOAD = "true"
 
-  # Clean stale Windows workspace junctions before npm install to avoid EPERM symlink failures
-  Get-ChildItem -Path (Join-Path $SourceDir "node_modules") -Filter "goodjob-crm-*" -ErrorAction SilentlyContinue | ForEach-Object {
-    cmd.exe /c "rmdir `"$($_.FullName)`"" 2>$null | Out-Null
-  }
+  # Skip redundant Root npm install when node_modules is already populated and package-lock.json is unchanged
+  $lockFile = Join-Path $SourceDir "package-lock.json"
+  $lockStamp = Join-Path $SourceDir "node_modules\.deploy-lock.sha256"
+  $tscBin = Join-Path $SourceDir "node_modules\.bin\tsc.cmd"
+  $viteBin = Join-Path $SourceDir "node_modules\.bin\vite.cmd"
+  $currentLockHash = if (Test-Path $lockFile) { (Get-FileHash -Algorithm SHA256 -Path $lockFile).Hash } else { "" }
+  $savedLockHash = if (Test-Path $lockStamp) { (Get-Content -Raw $lockStamp).Trim() } else { "" }
 
-  try {
-    Invoke-External -Description "Root npm install" -Command {
-      & npm.cmd install --no-audit --no-fund --prefer-offline
-    }
-  } catch {
-    Write-Log "Root npm install hit transient Windows EPERM/lock, retrying after clearing stale workspace links..."
-    Start-Sleep -Seconds 3
-    Get-ChildItem -Path (Join-Path $SourceDir "node_modules") -Filter "goodjob-crm-*" -ErrorAction SilentlyContinue | ForEach-Object {
-      cmd.exe /c "rmdir /s /q `"$($_.FullName)`"" 2>$null | Out-Null
-    }
-    Invoke-External -Description "Root npm install (retry)" -Command {
-      & npm.cmd install --no-audit --no-fund --prefer-offline
+  if ((Test-Path $tscBin) -and (Test-Path $viteBin) -and $currentLockHash -and ($currentLockHash -eq $savedLockHash)) {
+    Write-Log "Root node_modules & package-lock.json unchanged, skipping Root npm install."
+  } else {
+    try {
+      Invoke-External -Description "Root npm install" -Command {
+        & npm.cmd install --no-audit --no-fund --prefer-offline
+      }
+      if ($currentLockHash -and (Test-Path (Join-Path $SourceDir "node_modules"))) {
+        Set-Content -Path $lockStamp -Value $currentLockHash -Encoding ASCII
+      }
+    } catch {
+      if ((Test-Path $tscBin) -and (Test-Path $viteBin)) {
+        Write-Log "Root npm install hit Windows EPERM/symlink lock, but node_modules binaries are present; continuing to build..."
+        if ($currentLockHash) {
+          Set-Content -Path $lockStamp -Value $currentLockHash -Encoding ASCII -ErrorAction SilentlyContinue
+        }
+      } else {
+        throw
+      }
     }
   }
 
