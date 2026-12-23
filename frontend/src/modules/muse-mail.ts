@@ -415,16 +415,16 @@ async function openSyncOpsModal() {
   try {
     const [eventsRes, dupRes] = await Promise.all([
       api<{
-        summary: { lastCallbackAt: string; last24hCreated: number; last24hDuplicate: number; last24hFailed: number; consecutiveFailed: number; alertConsecutiveFailed: boolean };
-        deadLetters: Array<{ id: string; externalMessageId: string; mailbox: string; direction: string; customerEmail: string; errorMessage: string; receivedAt: string }>;
+        stats24h?: { lastCallbackAt?: string; created?: number; duplicate?: number; skipped?: number; failed?: number; consecutiveFailures?: number };
+        deadLetters?: Array<{ id: string; externalMessageId: string; mailbox: string; direction: string; customerEmail: string; errorMessage: string; receivedAt: string }>;
       }>("/api/muse-mail/sync-events?limit=60"),
       api<{
-        totalGroups: number;
-        groups: Array<{ key: string; threads: Array<{ id: string; customerEmail: string; company: string; mailbox: string; messageCount: number; lastMessageAt: string }> }>;
+        duplicateGroupCount?: number;
+        groups?: Array<{ groupKey: string; count?: number; threads: Array<{ id: string; customerEmail: string; company: string; mailbox: string; messageCount: number; lastMessageAt: string }> }>;
       }>("/api/muse-mail/threads/duplicates")
     ]);
 
-    const s = eventsRes.summary;
+    const s = eventsRes.stats24h || {};
     const deadLetters = eventsRes.deadLetters || [];
     const groups = dupRes.groups || [];
 
@@ -436,9 +436,9 @@ async function openSyncOpsModal() {
             <button class="btn" type="button" id="mmOpsReclassifyBtn">🔄 一键重分类存量会话</button>
           </div>
           <div class="mm-ops-kpis">
-            <div class="mm-ops-kpi"><span>24h 新增入库</span><b>${s.last24hCreated}</b></div>
-            <div class="mm-ops-kpi"><span>24h 幂等去重</span><b>${s.last24hDuplicate}</b></div>
-            <div class="mm-ops-kpi"><span>24h 失败 / 死信</span><b style="color:${s.last24hFailed > 0 ? "#b91c1c" : "#0f172a"};">${s.last24hFailed}</b></div>
+            <div class="mm-ops-kpi"><span>24h 新增入库</span><b>${s.created ?? 0}</b></div>
+            <div class="mm-ops-kpi"><span>24h 幂等去重</span><b>${s.duplicate ?? 0}</b></div>
+            <div class="mm-ops-kpi"><span>24h 失败 / 死信</span><b style="color:${(s.failed ?? 0) > 0 ? "#b91c1c" : "#0f172a"};">${s.failed ?? 0}</b></div>
             <div class="mm-ops-kpi"><span>最近回调时间</span><b style="font-size:13px;">${s.lastCallbackAt ? escapeHtml(fmtTime(s.lastCallbackAt)) : "暂无"}</b></div>
           </div>
           ${deadLetters.length ? `
@@ -470,7 +470,7 @@ async function openSyncOpsModal() {
                 return `
                   <div class="mm-acc-card" style="cursor:default;">
                     <div class="mm-acc-top">
-                      <b>${escapeHtml(g.key)}（主会话：${escapeHtml(primary.customerEmail)} · ${primary.messageCount} 封）</b>
+                      <b>${escapeHtml(g.groupKey)}（主会话：${escapeHtml(primary.customerEmail)} · ${primary.messageCount} 封）</b>
                       ${secondaries.map((sec) => `
                         <button class="btn btn-sm btn-primary" type="button" data-ops-merge-primary="${escapeHtml(primary.id)}" data-ops-merge-secondary="${escapeHtml(sec.id)}">
                           合并 ${escapeHtml(sec.customerEmail)} (${sec.messageCount}封) → 主会话
