@@ -278,6 +278,121 @@ function addSnoozedId(id: string) {
 
 let cachedIndustry: IndustryRadarResponse | null = null;
 let loadingIndustry = false;
+let auditMailTab: "allPending" | "recent48h" | "legacy48h" | "quoteFollowup" = "allPending";
+let auditMailExpanded = false;
+
+interface AuditMailThread {
+  id: string;
+  company: string;
+  customerEmail: string;
+  customerName?: string;
+  country?: string;
+  mailbox: string;
+  intentGrade?: string;
+  messageCount: number;
+  inboundCount?: number;
+  museReplyCount?: number;
+  humanReplyCount?: number;
+  lastDirection?: string;
+  lastMessageAt: string;
+  subjectLatest?: string;
+  snippetLatest?: string;
+  aiAnalysis?: { summary?: string; nextActions?: string[]; suggestTakeover?: boolean } | null;
+}
+
+const AUDIT_DECLINE_RE = /(not interested|no thank|no need|don.?t need|already have|existing supplier|unsubscribe|stop email|pass for now|too expensive|no longer|婉拒|不需要|暂不考虑)/i;
+const AUDIT_QUOTE_RE = /(price|quote|quotation|pricelist|price list|proforma|\bpi\b|sample|moq|ddp|fob|cif|cost|offer|catalog|catalogue|报价|样品|目录)/i;
+
+function inferCountryZh(country?: string, email?: string): string {
+  const raw = String(country || "").trim();
+  if (raw && !/^unknown|-$/i.test(raw)) return raw;
+  const domain = String(email || "").split("@")[1] || "";
+  const tld = domain.split(".").pop()?.toLowerCase() || "";
+  const map: Record<string, string> = {
+    us: "美国", uk: "英国", de: "德国", fr: "法国", es: "西班牙", it: "意大利", nl: "荷兰",
+    be: "比利时", pl: "波兰", cz: "捷克", sk: "斯洛伐克", fi: "芬兰", se: "瑞典", no: "挪威",
+    dk: "丹麦", at: "奥地利", ch: "瑞士", pt: "葡萄牙", hu: "匈牙利", ro: "罗马尼亚", bg: "保加利亚",
+    gr: "希腊", si: "斯洛文尼亚", hr: "克罗地亚", lt: "立陶宛", rs: "塞尔维亚", tr: "土耳其",
+    ca: "加拿大", mx: "墨西哥", br: "巴西", au: "澳大利亚", nz: "新西兰", jp: "日本", kr: "韩国",
+    in: "印度", sg: "新加坡", ae: "阿联酋", sa: "沙特", eu: "欧洲"
+  };
+  return map[tld] || "";
+}
+
+function fmtMonthDay(iso?: string): string {
+  if (!iso) return "--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(5, 10);
+  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function buildMailAuditModel(threads: AuditMailThread[]) {
+  const nowMs = Date.now();
+  const hoursOf = (iso?: string) => {
+    const ts = iso ? Date.parse(iso) : NaN;
+    return Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 3600_000) : 999;
+  };
+
+  let totalMsgs = 0;
+  let declinedCount = 0;
+  const allPending: AuditMailThread[] = [];
+  const recent48h: AuditMailThread[] = [];
+  const legacy48h: AuditMailThread[] = [];
+  const quoteFollowup: AuditMailThread[] = [];
+
+  for (const t of threads) {
+    totalMsgs += Number(t.messageCount || 0);
+    const hay = `${t.subjectLatest || ""} ${t.snippetLatest || ""}`;
+    const isDeclined = AUDIT_DECLINE_RE.test(hay);
+    if (isDeclined) {
+      declinedCount++;
+      continue;
+    }
+    const hrs = hoursOf(t.lastMessageAt);
+    if (t.lastDirection === "inbound") {
+      allPending.push(t);
+      if (hrs <= 48) recent48h.push(t);
+      else legacy48h.push(t);
+    } else if (hrs >= 24 * 5 && AUDIT_QUOTE_RE.test(hay)) {
+      quoteFollowup.push(t);
+    }
+  }
+
+  // 按最新来信时间倒序（新来信在上，历史遗漏清晰可见）
+  const byLatest = (a: AuditMailThread, b: AuditMailThread) =>
+    (Date.parse(b.lastMessageAt || "") || 0) - (Date.parse(a.lastMessageAt || "") || 0);
+  allPending.sort(byLatest);
+  recent48h.sort(byLatest);
+  legacy48h.sort(byLatest);
+  quoteFollowup.sort(byLatest);
+
+  return { totalClients: threads.length, totalMsgs, declinedCount, allPending, recent48h, legacy48h, quoteFollowup };
+}
+
+function extractAuditNote(t: AuditMailThread): string {
+  const ai = String(t.aiAnalysis?.summary || "").trim();
+  if (ai) return ai.slice(0, 42) + (ai.length > 42 ? "…" : "");
+  const subj = String(t.subjectLatest || "").replace(/^(re|fwd|fw|aw|vs|odp):\s*/gi, "").trim();
+  return subj.slice(0, 44) + (subj.length > 44 ? "…" : "");
+}
+
+function formatAuditCopyText(
+  audit: ReturnType<typeof buildMailAuditModel>,
+  activeList: AuditMailThread[],
+  tabLabel: string
+): string {
+  const header = `刚全量扫完（含历史遗漏）：10 邮箱共 ${audit.totalClients} 家客户 / ${audit.totalMsgs} 封往来，实际待回复 ${audit.allPending.length} 家（近48h新来信 ${audit.recent48h.length} 家 + 历史超48h遗漏 ${audit.legacy48h.length} 家；已自动排除已婉拒 ${audit.declinedCount} 家）。另已发报价/目录超5天过期待跟进 ${audit.quoteFollowup.length} 家。`;
+  const lines = activeList.map((t, idx) => {
+    const name = t.company || t.customerName || t.customerEmail;
+    const country = inferCountryZh(t.country, t.customerEmail);
+    const md = fmtMonthDay(t.lastMessageAt);
+    const inC = Number(t.inboundCount ?? 1);
+    const meta = [country, md, inC > 1 ? `${inC}封来信` : "", extractAuditNote(t)].filter(Boolean).join("，");
+    return `${idx + 1}. ${name}（${meta}）`;
+  });
+  const footer = `注：当前展示「${tabLabel}」共 ${activeList.length} 家；已发报价过期待跟进 ${audit.quoteFollowup.length} 家另算，不在待回复数内。`;
+  return [header, "", "名单：", ...lines, "", footer].join("\n");
+}
 
 export async function renderCommandWorkbench(): Promise<void> {
   const host = qs<HTMLElement>("#nexfabWorkbenchFusion");
@@ -289,11 +404,40 @@ export async function renderCommandWorkbench(): Promise<void> {
   const custHoliday = nextHoliday(countryInfo.holidays);
   const dailyQuote = DAILY_QUOTES[Math.floor(Date.now() / 86400_000) % DAILY_QUOTES.length];
 
-  const data = await api<CommandCenterResponse>("/api/workbench/command-center").catch(() => null);
+  const [data, mailOv] = await Promise.all([
+    api<CommandCenterResponse>("/api/workbench/command-center").catch(() => null),
+    api<{ threads?: AuditMailThread[] }>("/api/muse-mail/overview").catch(() => null)
+  ]);
   if (!data?.ok) {
     host.innerHTML = `<div class="nf-cmd-empty">工作台数据加载失败，请点击刷新重试。</div>`;
     return;
   }
+
+  const mailAudit = buildMailAuditModel(mailOv?.threads || []);
+  // 同步左侧导航「邮件协同」实时待回复角标
+  const navMailBadge = qs<HTMLElement>("#museMailNavBadge");
+  if (navMailBadge) {
+    const n = mailAudit.allPending.length;
+    if (n > 0) {
+      navMailBadge.textContent = n > 99 ? "99+" : String(n);
+      navMailBadge.hidden = false;
+      navMailBadge.title = `实际待回复 ${n} 家（近48h ${mailAudit.recent48h.length} 家 · 历史遗漏 ${mailAudit.legacy48h.length} 家）`;
+    } else {
+      navMailBadge.hidden = true;
+    }
+  }
+
+  const auditList =
+    auditMailTab === "recent48h" ? mailAudit.recent48h :
+    auditMailTab === "legacy48h" ? mailAudit.legacy48h :
+    auditMailTab === "quoteFollowup" ? mailAudit.quoteFollowup :
+    mailAudit.allPending;
+  const auditTabLabel =
+    auditMailTab === "recent48h" ? "近48h新来信" :
+    auditMailTab === "legacy48h" ? "历史超48h遗漏" :
+    auditMailTab === "quoteFollowup" ? "已发报价过期待跟进" :
+    "全部待回复（含历史遗漏）";
+  const visibleAuditList = auditMailExpanded ? auditList : auditList.slice(0, 15);
 
   // 异步拉取实时 3D 行业情报（不阻塞主工作台秒开）
   if (!cachedIndustry && !loadingIndustry) {
@@ -459,6 +603,70 @@ export async function renderCommandWorkbench(): Promise<void> {
               `).join("") : `<div class="nf-muted-tip">暂无手工临时提醒</div>`}
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- 3.5 📋 全量未回复邮件遗漏清点单（含历史遗漏 · 对齐晨会清点口径） -->
+      <section class="nf-cmd-card nf-audit-card" id="nfMailAuditCard">
+        <div class="nf-cmd-card-head">
+          <div>
+            <b>📋 全量未回复邮件清点单（含历史遗漏 · 实际待回复 ${mailAudit.allPending.length} 家）</b>
+            <small>全量扫描 10 邮箱真实互动客户，自动剥离已婉拒噪音，一眼看清近 48h 新来信、历史超 48h 遗漏与过期待跟进</small>
+          </div>
+          <div class="nf-cmd-head-actions">
+            <button type="button" class="btn secondary nf-xs-btn" id="nfCopyMailAuditBtn">📋 复制清点名单</button>
+            <button type="button" class="btn btn-primary nf-xs-btn" data-cmd-jump="muse-mail">进入邮件协同逐条回复 →</button>
+          </div>
+        </div>
+        <div class="nf-cmd-card-body" style="display:grid;gap:10px;">
+          <div class="nf-audit-summary">
+            <strong>全量扫完（含历史遗漏）：</strong>10 邮箱共 <strong>${mailAudit.totalClients} 家</strong>活跃客户 / <strong>${mailAudit.totalMsgs} 封</strong>往来，
+            实际待回复 <strong class="${mailAudit.allPending.length > 0 ? "nf-audit-red" : ""}">${mailAudit.allPending.length} 家</strong>
+            （近 48h 新来信 <strong>${mailAudit.recent48h.length} 家</strong> + 历史超 48h 遗漏 <strong class="${mailAudit.legacy48h.length > 0 ? "nf-audit-red" : ""}">${mailAudit.legacy48h.length} 家</strong>；已自动排除已婉拒 ${mailAudit.declinedCount} 家）。
+            另<strong>已发报价/目录超 5 天待跟进 ${mailAudit.quoteFollowup.length} 家</strong>，不在待回复数内。
+          </div>
+
+          <div class="nf-mail-tabs">
+            <button type="button" class="nf-mail-tab is-danger ${auditMailTab === "allPending" ? "is-active" : ""}" data-audit-tab="allPending">全部待回复 (${mailAudit.allPending.length})</button>
+            <button type="button" class="nf-mail-tab ${auditMailTab === "recent48h" ? "is-active" : ""}" data-audit-tab="recent48h">🆕 近48h新来信 (${mailAudit.recent48h.length})</button>
+            <button type="button" class="nf-mail-tab is-danger ${auditMailTab === "legacy48h" ? "is-active" : ""}" data-audit-tab="legacy48h">🔴 历史遗漏>48h (${mailAudit.legacy48h.length})</button>
+            <button type="button" class="nf-mail-tab ${auditMailTab === "quoteFollowup" ? "is-active" : ""}" data-audit-tab="quoteFollowup">⏱️ 已发报价过期待跟进 (${mailAudit.quoteFollowup.length})</button>
+          </div>
+
+          ${visibleAuditList.length ? `
+            <div class="nf-audit-roster">
+              ${visibleAuditList.map((t, idx) => {
+                const name = t.company || t.customerName || t.customerEmail;
+                const country = inferCountryZh(t.country, t.customerEmail);
+                const md = fmtMonthDay(t.lastMessageAt);
+                const inC = Number(t.inboundCount ?? 1);
+                const hrs = Math.max(0, Math.round((Date.now() - (Date.parse(t.lastMessageAt || "") || Date.now())) / 3600_000));
+                const isLegacy = hrs > 48;
+                const note = extractAuditNote(t);
+                return `
+                  <div class="nf-audit-row clickable" data-cmd-jump="muse-mail">
+                    <span class="nf-audit-idx">${idx + 1}.</span>
+                    <div class="nf-audit-main">
+                      <span class="nf-audit-name">${escapeHtml(name)}</span>
+                      <span class="nf-audit-meta">（${[country, md, inC > 1 ? `${inC}封来信` : ""].filter(Boolean).map(escapeHtml).join("，")}）</span>
+                      <span class="nf-audit-note">${escapeHtml(note)}</span>
+                    </div>
+                    <div class="nf-audit-right">
+                      <span class="nf-sub-cell">${escapeHtml(t.mailbox.split("@")[0])}</span>
+                      <span class="nf-cmd-pill ${isLegacy ? "red" : "amber"}">${hrs < 24 ? `${hrs}h前` : `${Math.floor(hrs / 24)}天前`}</span>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+            ${auditList.length > 15 ? `
+              <div style="text-align:center;">
+                <button type="button" class="btn secondary nf-xs-btn" id="nfToggleAuditExpandBtn">
+                  ${auditMailExpanded ? "收起清单（仅看前 15 家）" : `展开全部 ${auditList.length} 家（还有 ${auditList.length - 15} 家）`}
+                </button>
+              </div>
+            ` : ""}
+          ` : `<div class="nf-cmd-ok-banner">✅ 当前「${escapeHtml(auditTabLabel)}」已清零，无遗漏待办！</div>`}
         </div>
       </section>
 
@@ -686,6 +894,26 @@ export async function renderCommandWorkbench(): Promise<void> {
       const view = el.dataset.cmdJump || "";
       if (view && view !== "dashboard") activateNavView(view);
     });
+  });
+
+  // 绑定「全量未回复邮件清点单」Tab、展开与复制清单
+  host.querySelectorAll<HTMLButtonElement>("[data-audit-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      auditMailTab = (btn.dataset.auditTab || "allPending") as typeof auditMailTab;
+      auditMailExpanded = false;
+      void renderCommandWorkbench();
+    });
+  });
+  qs<HTMLButtonElement>("#nfToggleAuditExpandBtn", host)?.addEventListener("click", () => {
+    auditMailExpanded = !auditMailExpanded;
+    void renderCommandWorkbench();
+  });
+  qs<HTMLButtonElement>("#nfCopyMailAuditBtn", host)?.addEventListener("click", () => {
+    const txt = formatAuditCopyText(mailAudit, auditList, auditTabLabel);
+    void navigator.clipboard?.writeText(txt).then(
+      () => toast(`已复制「${auditTabLabel}」共 ${auditList.length} 家清点名单，可直接发群`),
+      () => toast("复制失败", "error")
+    );
   });
 
   qs<HTMLSelectElement>("#nfCmdCountrySelect", host)?.addEventListener("change", (e) => {
