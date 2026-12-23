@@ -3,6 +3,7 @@ import type { Express, Response } from "express";
 import { callAiModelResilient } from "../ai-model-runtime.js";
 import { requireAuth } from "../auth.js";
 import { FILAMENT_CATALOG_SEED } from "../filament-catalog-seed.js";
+import { NEXFAB_BANK_ACCOUNT, NEXFAB_COMPANY_INFO, NEXFAB_OFFICIAL_TDS_MATERIALS } from "../nexfab-official-data.js";
 import { asyncRoute } from "../server-core.js";
 import { getStore } from "../store.js";
 import type { AiModelConfig } from "../types.js";
@@ -30,9 +31,9 @@ function tokenizeQuery(query: string): string[] {
   // Also extract common 3D filament acronyms & Chinese material keywords
   const extras: string[] = [];
   const patterns = [
-    /pla\+?/g, /petg/g, /abs/g, /asa/g, /tpu/g, /pa\d*/g, /nylon/g, /pc\b/g, /peek/g, /cf\b/g, /gf\b/g,
-    /resin/g, /silk/g, /matte/g, /hs\s*code/g, /moq/g, /reach/g, /rohs/g, /ce\b/g, /fda/g, /sds/g, /tds/g,
-    /树脂|碳纤|玻纤|耐温|认证|海关|编码|包装|毛重|净重|起订量|食品|环保|阻燃/g
+    /pla\+?/g, /petg/g, /abs/g, /asa/g, /tpu/g, /pa\d*/g, /ppa/g, /nylon/g, /pc\b/g, /peek/g, /cf\b/g, /gf\b/g,
+    /resin/g, /silk/g, /matte/g, /hs\s*code/g, /moq/g, /reach/g, /rohs/g, /ce\b/g, /fda/g, /sds/g, /tds/g, /hdt/g, /mfr/g,
+    /树脂|碳纤|玻纤|尼龙|耐温|热变形|拉伸|弯曲|冲击|喷嘴|热床|腔温|烘干|退火|认证|海关|编码|包装|毛重|净重|起订量|食品|环保|阻燃|银行|收款|swift|公司|地址/g
   ];
   for (const re of patterns) {
     const matches = query.toLowerCase().match(re);
@@ -57,6 +58,36 @@ function retrieveEvidence(teamId: string, question: string): GroundedEvidence[] 
   if (!tokens.length) return [];
 
   const results: GroundedEvidence[] = [];
+
+  // 0. Official NexFab 13-Material Lab TDS Database (highest priority)
+  for (const m of NEXFAB_OFFICIAL_TDS_MATERIALS) {
+    const blob = [
+      m.code, m.nameEn, m.nameZh, m.category, m.applicationsEn, m.applicationsZh,
+      m.nozzleTemp, m.bedTemp, m.chamberTemp, m.dryingCondition, m.annealingCondition,
+      m.hdt045, m.hdt18, m.tensileStrengthXY, m.flexuralStrengthXY, m.nozzleMaterialSize,
+      "tds 物性 拉伸 弯曲 冲击 热变形 喷嘴 热床 腔温 烘干 退火"
+    ].join(" ");
+    const score = scoreText(blob, tokens);
+    if (score > 0) {
+      const snippet = [
+        `[${m.code}] ${m.nameEn} (${m.nameZh}) · 分类: ${m.category}`,
+        `基础物理: 密度 ${m.density} g/cm³ | MFR ${m.mfr} | Tg ${m.tg}°C | Tm ${m.tm}°C | 吸水率 ${m.waterAbsorption}`,
+        `耐温性能: HDT(0.45MPa) ${m.hdt045}°C | HDT(1.8MPa) ${m.hdt18}°C`,
+        `力学性能: 拉伸强度 XY ${m.tensileStrengthXY} MPa / Z ${m.tensileStrengthZ} MPa | 拉伸模量 ${m.tensileModulusXY} MPa | 断裂伸长率 ${m.elongationXY}`,
+        `弯曲与冲击: 弯曲强度 ${m.flexuralStrengthXY} MPa | 弯曲模量 ${m.flexuralModulusXY} MPa | 冲击强度 XY ${m.impactStrengthXY} kJ/m² / Z ${m.impactStrengthZ} kJ/m²`,
+        `打印参数: 喷嘴 ${m.nozzleTemp}°C | 热床 ${m.bedTemp}°C | 腔温 ${m.chamberTemp} | 速度 ${m.printSpeed} mm/s | 风扇 ${m.coolingFan} | 喷嘴要求 ${m.nozzleMaterialSize}`,
+        `工艺要求: 烘干 ${m.dryingCondition} | 底板附着 ${m.bedAdhesion} | 退火 ${m.annealingCondition}`,
+        `典型应用(ZH): ${m.applicationsZh} | (EN): ${m.applicationsEn}`
+      ].join("\n");
+      results.push({
+        sourceType: "SKU_TDS",
+        sourceId: m.code,
+        title: `官方 TDS · ${m.code} ${m.nameEn} (${m.nameZh})`,
+        score: score + 3,
+        snippet
+      });
+    }
+  }
 
   // 1. 91-SKU standard TDS-linked filament catalog
   for (const item of FILAMENT_CATALOG_SEED) {
@@ -137,14 +168,18 @@ export function registerTdsQaRoutes(app: Express): void {
       const aiEnabled = Boolean(pickEnabledAiConfig(user.teamId));
       res.json({
         catalogSkuCount: FILAMENT_CATALOG_SEED.length,
+        officialTdsCount: NEXFAB_OFFICIAL_TDS_MATERIALS.length,
         crmProductCount: (store.products || []).filter((p) => !p.teamId || p.teamId === user.teamId).length,
         approvedDocCount: approvedDocs,
         aiEnabled,
+        companyInfo: NEXFAB_COMPANY_INFO,
+        bankInfo: NEXFAB_BANK_ACCOUNT,
+        officialTdsMaterials: NEXFAB_OFFICIAL_TDS_MATERIALS,
         sampleQuestions: [
-          "PLA+ 高速耗材的 HS 编码、认证和装箱规格是什么？",
-          "PETG / ABS / ASA 分别适用于什么场景？各自 MOQ 和毛重是多少？",
-          "405nm 光敏树脂的规格与认证资料有哪些？",
-          "TPU 耗材有 FDA 食品接触认证吗？"
+          "PA6-CF 和 PA12-CF 的热变形温度、拉伸强度和烘干退火条件分别是多少？",
+          "PPA-CF15 适合什么工业场景？需要什么喷嘴和腔温？",
+          "PLA-CF / PETG-CF / PETG-GF 力学参数与打印温度对比？",
+          "TPU 95A 的断裂伸长率、打印速度和进料要求是什么？"
         ]
       });
     })

@@ -1612,13 +1612,31 @@ async function pushToTradeDocument(docType: "QUOTATION" | "PI") {
   draft.number = docType === "QUOTATION" ? qqState.quoteCode : `PI-${todayCompact()}-${qqState.quoteCode.slice(-3)}`;
   draft.title = `${docType === "QUOTATION" ? "报价单" : "形式发票 PI"} · ${qqState.customer.company || qqState.customer.contact || country.code}`;
   if (!draft.seller?.trim()) {
-    draft.seller = "NexFab 3D Technology Co., Ltd.";
+    draft.seller = "Zhongshan Zhurong Intelligent Technology Co., Ltd.";
+  }
+  if (!draft.sellerAddress?.trim()) {
+    draft.sellerAddress = "Room 419-1, Block H, No. 7-1 Xiaoyang Road, Tanzhou Town, Zhongshan City, Guangdong Province, P.R. China";
+  }
+  if (!draft.sellerPhone?.trim()) {
+    draft.sellerPhone = "+86 185 2022 1190";
   }
   if (!draft.sellerEmail?.trim()) {
-    draft.sellerEmail = state.user?.email || "sales@nexfab3d.com";
+    draft.sellerEmail = "xuwei@nexfab3d.com";
   }
   if (!draft.sellerWebsite?.trim()) {
-    draft.sellerWebsite = "https://www.nexfab3d.com";
+    draft.sellerWebsite = "https://www.nexfab3d.com/";
+  }
+  if (!draft.bankInfo?.trim()) {
+    draft.bankInfo = [
+      "Beneficiary / Account Name: Zhongshan Zhurong Intelligent Technology Co., Ltd.",
+      "Account Number: 63004821699 (Business Account)",
+      "Bank Name: JPMorgan Chase Bank N.A., Hong Kong Branch",
+      "SWIFT / BIC: CHASHKHH (CHASHKHHXXX if 11 characters required)",
+      "Sort Code: 007 | Branch Code: 863 | Country/Region: Hong Kong (China)",
+      "Bank Address: 18/F, 20/F, 22-29/F, CHATER HOUSE, 8 CONNAUGHT ROAD CENTRAL, HONG KONG",
+      "Payment Method: SWIFT (Wire Transfer/T/T, 1-3 business days) or Hong Kong local CHATS (1 business day)",
+      "Remittance Note: Please include [Buyer's Name, Invoice/Contract Number, and Product Name] in the payment memo."
+    ].join("\n");
   }
   draft.buyer = qqState.customer.company || crmCustomer?.billingName || crmCustomer?.company || qqState.customer.contact || "Valued Customer";
   draft.buyerAddress = crmCustomer?.billingAddress || qqState.destDetail || country.name;

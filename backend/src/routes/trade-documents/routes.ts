@@ -17,6 +17,9 @@ import { canSeeOwner, hasIamPermission, requireAuth } from "../../auth.js";
 import { isTradeDocumentOcrMime, recognizeConfiguredTradeDocument, recognizeTradeDocument } from "../../trade-document-ocr.js";
 import { type Customer, type Deal, type DocumentDefaultProfile, type DocumentLetterhead, type DocumentSignature, type DocumentStamp, normalizeDocumentAssetPlacement, normalizeDocumentLogoPlacements, type QuoteHistoryItem, type QuoteHistoryRecord, type SessionUser, type TradeDocument, type TradeDocumentImportAnalysis, type TradeDocumentSendRecord } from "../../types.js";
 import { getStore } from "../../store.js";
+// === CUSTOM START: nexfab-official-data ===
+import { NEXFAB_BANK_ACCOUNT, NEXFAB_COMPANY_INFO } from "../../nexfab-official-data.js";
+// === CUSTOM END: nexfab-official-data ===
 import { customsDocumentExportIssues, exportCustomsDocumentToExcel } from "../../customs-export.js";
 import {
   asyncRoute,
@@ -481,8 +484,40 @@ export function registerTradeDocumentsRoutes(app: Express) {
     res.json({ templates: listAdvancedDocumentTemplates() });
   });
 
-  app.get("/api/document-assets", requireAuth, (req, res) => {
+  app.get("/api/document-assets", requireAuth, asyncRoute(async (req, res) => {
     const store = getStore();
+    // === CUSTOM START: nexfab-official-letterhead-seed ===
+    if (!store.documentLetterheads.some((item) => item.teamId === req.user!.teamId)) {
+      const seeded: DocumentLetterhead = {
+        id: `letterhead_nexfab_${req.user!.teamId || "default"}`,
+        name: "NexFab · 中山铸融（香港摩根大通收款）",
+        companyName: NEXFAB_COMPANY_INFO.companyNameEn,
+        address: NEXFAB_COMPANY_INFO.factoryAddressEn,
+        phone: NEXFAB_COMPANY_INFO.whatsappWechat,
+        email: NEXFAB_COMPANY_INFO.email,
+        website: NEXFAB_COMPANY_INFO.website,
+        bankInfo: NEXFAB_BANK_ACCOUNT.formattedText,
+        contact: "Xu Wei (NexFab)",
+        taxNo: "",
+        logoUrl: "",
+        logoPlacement: normalizeDocumentAssetPlacement(undefined),
+        logoPlacements: normalizeDocumentLogoPlacements(undefined),
+        matchCountries: [],
+        matchCurrencies: ["USD", "EUR", "GBP", "HKD"],
+        matchDocumentTypes: ["PI", "CI", "QUOTATION", "CONTRACT", "PL"],
+        matchPriority: 100,
+        stampId: "",
+        signatureId: "",
+        isDefault: true,
+        enabled: true,
+        teamId: req.user!.teamId,
+        updatedBy: req.user!.id,
+        updatedAt: new Date().toISOString()
+      };
+      store.documentLetterheads.unshift(seeded);
+      await store.persist();
+    }
+    // === CUSTOM END: nexfab-official-letterhead-seed ===
     const canManage = hasIamPermission(req.user!, "system.settings.manage");
     const visible = <T extends { teamId: string; enabled: boolean; isDefault: boolean; updatedAt: string }>(items: T[]) => items
       .filter((item) => item.teamId === req.user!.teamId && (canManage || item.enabled))
@@ -493,7 +528,7 @@ export function registerTradeDocumentsRoutes(app: Express) {
       signatures: visible(store.documentSignatures),
       canManage
     });
-  });
+  }));
 
   app.get("/api/document-defaults", requireAuth, (req, res) => {
     res.json({
