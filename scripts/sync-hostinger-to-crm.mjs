@@ -217,6 +217,7 @@ async function main() {
 
   const ownAddresses = new Set();
   const rawRecords = [];
+  const mailboxHeartbeats = new Map();
 
   for (const cfgName of args.configs) {
     const configPath = path.join(args.cliDir, "private", cfgName);
@@ -247,6 +248,24 @@ async function main() {
         const folderCutoffMs = isSent ? Math.min(cutoffMs, Date.now() - Math.max(args.days, 90) * 86_400_000) : cutoffMs;
         const msgs = await listFolderMessages(args.cliDir, configPath, mb.resourceId, f.path, folderCutoffMs);
         console.log(`  [${mbAddr}] ${f.path}: 扫描到 ${msgs.length} 封`);
+        const hb = mailboxHeartbeats.get(mbAddr) || {
+          mailbox: mbAddr,
+          inboxTotal: 0,
+          sentTotal: 0,
+          inboxMaxUid: "",
+          sentMaxUid: "",
+          syncedAt: new Date().toISOString()
+        };
+        const maxUid = msgs.reduce((mx, item) => Math.max(mx, Number(item.uid || 0)), 0);
+        if (isSent) {
+          hb.sentTotal = Number(f.messageCount || msgs.length || 0);
+          if (maxUid > 0) hb.sentMaxUid = String(maxUid);
+        } else {
+          hb.inboxTotal = Number(f.messageCount || msgs.length || 0);
+          if (maxUid > 0) hb.inboxMaxUid = String(maxUid);
+        }
+        hb.syncedAt = new Date().toISOString();
+        mailboxHeartbeats.set(mbAddr, hb);
         for (const m of msgs) {
           rawRecords.push({
             configPath,
@@ -258,6 +277,25 @@ async function main() {
           });
         }
       }
+    }
+  }
+
+  // P0-1：每轮同步上报十箱对账心跳至 POST /api/muse/mailbox-heartbeat
+  if (!args.dryRun && mailboxHeartbeats.size > 0) {
+    try {
+      const hbResp = await fetch(`${args.crmUrl}/api/muse/mailbox-heartbeat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Muse-Token": args.token
+        },
+        body: JSON.stringify({ mailboxes: [...mailboxHeartbeats.values()] })
+      });
+      if (hbResp.ok) {
+        console.log(`[Hostinger -> CRM] 已上报 ${mailboxHeartbeats.size} 个邮箱对账心跳。`);
+      }
+    } catch (err) {
+      console.warn(`[警告] 上报邮箱对账心跳失败: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

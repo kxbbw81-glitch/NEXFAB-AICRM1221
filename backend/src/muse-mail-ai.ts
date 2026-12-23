@@ -1,5 +1,6 @@
 // === CUSTOM: Multi-Email Thread AI Customer Analysis Engine ===
 import { callAiModelResilient, extractJsonObject } from "./ai-model-runtime.js";
+import { classifyThreadMessages, isDeclinedText, mailTypeLabel } from "./muse-mail-classifier.js";
 import { getStore } from "./store.js";
 import type { AiModelConfig, MuseMailMessage, MuseMailThread, MuseReplyDraftResult, MuseReplyRule, MuseThreadAiAnalysis } from "./types.js";
 
@@ -27,31 +28,102 @@ function directionTag(dir: MuseMailMessage["direction"]): string {
   }
 }
 
-function buildHeuristicAnalysis(thread: MuseMailThread, messages: MuseMailMessage[]): MuseThreadAiAnalysis {
-  const allInbound = messages.filter((m) => m.direction === "inbound");
-  const allMuse = messages.filter((m) => m.direction === "outbound_muse");
-  const fullText = messages.map((m) => `${m.subject}\n${m.bodyText}`).join("\n").toLowerCase();
+function extractEvidenceQuote(messages: MuseMailMessage[], re: RegExp): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const body = String(messages[i].bodyText || messages[i].subject || "").replace(/\s+/g, " ").trim();
+    const m = body.match(re);
+    if (m && typeof m.index === "number") {
+      const start = Math.max(0, m.index - 28);
+      const end = Math.min(body.length, m.index + 85);
+      return `“${start > 0 ? "…" : ""}${body.slice(start, end).trim()}${end < body.length ? "…" : ""}”`;
+    }
+  }
+  return "";
+}
 
-  const hasPriceSignal = /price|quote|quotation|fob|cif|ddp|usd|discount|target price|报价|单价|折扣|便宜|moq/.test(fullText);
-  const hasSampleSignal = /sample|trial|test|spool|样品|试样|寄样/.test(fullText);
-  const hasOrderSignal = /order|po\b|proforma|pi\b|invoice|payment|deposit|lead time|下单|合同|付款|交期/.test(fullText);
-  const hasRiskSignal = /complaint|damaged|broken|refund|delay|too expensive|competitor|cheaper|投诉|太贵|破损|退款|竞争对手/.test(fullText);
+function buildHeuristicAnalysis(thread: MuseMailThread, messages: MuseMailMessage[]): MuseThreadAiAnalysis {
+  const { primaryMailType, humanInboundMessages } = classifyThreadMessages(thread, messages);
+  const allMuse = messages.filter((m) => m.direction === "outbound_muse");
+
+  // P0-2：非真人邮件（退信 / 自动回复 / 工单回执 / 营销 / 验证挑战）绝不得评 A/B 级或判逼单
+  if (primaryMailType !== "human") {
+    const label = mailTypeLabel(primaryMailType);
+    return {
+      mailType: primaryMailType,
+      intentGrade: "C",
+      stage: label,
+      summary: `【规则初筛】${thread.company || thread.customerEmail} 属于「${label}」（非真人采购来信），已自动移出待回复队列。`,
+      customerNeeds: [`系统识别为 ${label}，无需按常规询盘跟进`],
+      museCommitments: [],
+      risksAndBlockers: primaryMailType === "verification" ? ["检测到反垃圾验证挑战（如 Mailinblack），需人工点开确认是否白名单放行"] : [],
+      nextActions: primaryMailType === "verification" ? ["人工核查验证邮件并按需完成放行"] : ["无需回复，已自动归档降噪"],
+      suggestTakeover: false,
+      suggestTakeoverReason: "",
+      analyzedMessageCount: messages.length,
+      modelName: "规则初筛（非大模型）",
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  // 仅基于真人客户来信（humanInboundMessages）评估意向，彻底排除 Muse 模板词污染
+  const humanText = humanInboundMessages.map((m) => `${m.subject}\n${m.bodyText}`).join("\n");
+  const humanLower = humanText.toLowerCase();
+
+  if (isDeclinedText(humanText)) {
+    const q = extractEvidenceQuote(humanInboundMessages, /(not interested|no thank|no need|don'?t need|existing supplier|too expensive|pass for now|婉拒|不需要)/i);
+    return {
+      mailType: "human",
+      intentGrade: "C",
+      stage: "已婉拒 / 暂不考虑",
+      summary: `【规则初筛】${thread.company || thread.customerEmail} 已明确婉拒或暂无采购需求${q ? `（原信证据：${q}）` : ""}，已移出待回复队列。`,
+      customerNeeds: [q ? `原信证据：${q}` : "客户已明确表示暂不需要或已有稳定供应商"],
+      museCommitments: [],
+      risksAndBlockers: [],
+      nextActions: ["停止自动追发，归档至低优观察池"],
+      suggestTakeover: false,
+      suggestTakeoverReason: "",
+      analyzedMessageCount: messages.length,
+      modelName: "规则初筛（非大模型）",
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  const priceRe = /(price\s*list|pricelist|quotation|quote|pricing|moq|fob|cif|ddp|target price|discount|报价|单价|价目表)/i;
+  const sampleRe = /(sample|trial|test\s+spool|swatch|demo\s+spool|样品|试样|寄样|色卡)/i;
+  const orderRe = /(proforma|\bpi\b|purchase\s+order|\bpo\b|place\s+(?:an?\s+)?order|shipping\s+address|postal\s+code|\b\d{3,4}\s*kg\b|container|pallet|下单|形式发票|付款)/i;
+  const riskRe = /(complaint|damaged|broken|refund|delay|too expensive|competitor|cheaper|投诉|太贵|破损|退款)/i;
+
+  const hasPriceSignal = priceRe.test(humanLower);
+  const hasSampleSignal = sampleRe.test(humanLower);
+  const hasOrderSignal = orderRe.test(humanLower);
+  const hasRiskSignal = riskRe.test(humanLower);
 
   let intentGrade: "A" | "B" | "C" = "C";
   let stage = "初次询盘";
-  if (hasOrderSignal || (hasPriceSignal && allInbound.length >= 2)) {
+  if ((hasOrderSignal && humanInboundMessages.length >= 1) || (hasPriceSignal && humanInboundMessages.length >= 2)) {
     intentGrade = "A";
-    stage = hasOrderSignal ? "逼单 / 确认订单" : "多轮比价 / 方案洽谈";
-  } else if (hasSampleSignal || hasPriceSignal || allInbound.length >= 2) {
+    stage = hasOrderSignal ? "高意向报价 / 确认PI·寄样" : "多轮比价 / 方案洽谈";
+  } else if (hasSampleSignal || hasPriceSignal || humanInboundMessages.length >= 2) {
     intentGrade = "B";
-    stage = hasSampleSignal ? "样品评估" : "需求沟通";
+    stage = hasSampleSignal ? "样品评估" : "报价沟通";
   }
 
   const customerNeeds: string[] = [];
-  if (hasPriceSignal) customerNeeds.push("客户关注报价方案、阶梯价或贸易条款（FOB/CIF/DDP）");
-  if (hasSampleSignal) customerNeeds.push("客户有打样/试样需求，需核对免费样品与运费政策");
-  if (hasOrderSignal) customerNeeds.push("客户已问及正式 PI、交期或付款方式，具备成交信号");
-  if (!customerNeeds.length) customerNeeds.push(`已往来 ${messages.length} 封邮件，建议阅读最新一封确认具体产品型号与采购量`);
+  if (hasOrderSignal) {
+    const q = extractEvidenceQuote(humanInboundMessages, orderRe);
+    customerNeeds.push(`客户具备明确下单/PI/寄样推进信号${q ? `（证据：${q}）` : ""}`);
+  }
+  if (hasPriceSignal) {
+    const q = extractEvidenceQuote(humanInboundMessages, priceRe);
+    customerNeeds.push(`客户询问价目表/报价方案或 MOQ${q ? `（证据：${q}）` : ""}`);
+  }
+  if (hasSampleSignal) {
+    const q = extractEvidenceQuote(humanInboundMessages, sampleRe);
+    customerNeeds.push(`客户提及样品/色卡/试样需求${q ? `（证据：${q}）` : ""}`);
+  }
+  if (!customerNeeds.length) {
+    customerNeeds.push(`客户来信 ${humanInboundMessages.length} 封，建议查看原信确认具体材质规格与采购量`);
+  }
 
   const museCommitments: string[] = [];
   for (const m of allMuse.slice(-3)) {
@@ -63,29 +135,30 @@ function buildHeuristicAnalysis(thread: MuseMailThread, messages: MuseMailMessag
   if (!museCommitments.length) museCommitments.push("Muse 尚未发出自动回复或未记录承诺内容");
 
   const risksAndBlockers: string[] = [];
-  if (hasRiskSignal) risksAndBlockers.push("邮件中出现价格异议、竞品对比或售后风险关键词，建议人工介入核实");
+  if (hasRiskSignal) risksAndBlockers.push("客户来信含异议/竞品对比或售后关键词，建议人工介入核实");
   if (allMuse.length >= 3 && thread.humanReplyCount === 0) {
-    risksAndBlockers.push(`Muse 已连续自动回复 ${allMuse.length} 次且尚无业务员介入，存在口径僵化风险`);
+    risksAndBlockers.push(`Muse 已连续自动回复 ${allMuse.length} 次且尚无业务员介入，存在过度追发风险`);
   }
 
   const suggestTakeover = intentGrade === "A" || hasRiskSignal || allMuse.length >= 3;
   const suggestTakeoverReason = hasRiskSignal
-    ? "检测到压价/异议或售后风险，建议立刻人工接管"
+    ? "客户来信含价格异议/风险词，建议人工接管"
     : intentGrade === "A"
-      ? "客户已进入高意向报价/下单阶段，建议业务员人工接管并用快速报价台出正式方案"
+      ? "真人客户已进入高意向报价/PI/寄样阶段，建议人工接管并用快速报价台出正式方案"
       : allMuse.length >= 3
-        ? "多轮自动回复已达 3 次，建议业务员介入推进成交"
+        ? "自动追发已达 3 次上限，按护栏建议转人工跟进"
         : "";
 
   const nextActions: string[] = [];
-  if (suggestTakeover) nextActions.push("点击「一键人工接管」暂停 Muse 自动回复，由业务员亲自跟进");
+  if (suggestTakeover) nextActions.push("点击「一键人工接管」暂停 Muse 自动追发，由业务员亲自回复");
   if (hasPriceSignal || hasSampleSignal) nextActions.push("前往「快速报价台」核算含运费落地价并生成正式报价单 / PI");
-  nextActions.push("核对右侧 Muse 已承诺事项，确保人工回复与此前口径一致");
+  nextActions.push("核对历史往来口径，避免重复发送目录或重复追加 SMP 编号");
 
   return {
+    mailType: "human",
     intentGrade,
     stage,
-    summary: `${thread.company || thread.customerEmail} 共往来 ${messages.length} 封邮件（客户 ${allInbound.length} 封 / Muse 自动回 ${allMuse.length} 封），当前处于「${stage}」。`,
+    summary: `【规则初筛】${thread.company || thread.customerEmail} 共 ${messages.length} 封往来（真人来信 ${humanInboundMessages.length} 封 / 自动回 ${allMuse.length} 封），阶段「${stage}」。`,
     customerNeeds,
     museCommitments,
     risksAndBlockers,
@@ -93,7 +166,7 @@ function buildHeuristicAnalysis(thread: MuseMailThread, messages: MuseMailMessag
     suggestTakeover,
     suggestTakeoverReason,
     analyzedMessageCount: messages.length,
-    modelName: "heuristic-fallback",
+    modelName: "规则初筛（非大模型）",
     updatedAt: new Date().toISOString()
   };
 }

@@ -297,10 +297,12 @@ interface AuditMailThread {
   lastMessageAt: string;
   subjectLatest?: string;
   snippetLatest?: string;
-  aiAnalysis?: { summary?: string; nextActions?: string[]; suggestTakeover?: boolean } | null;
+  aiAnalysis?: { mailType?: string; summary?: string; nextActions?: string[]; suggestTakeover?: boolean } | null;
+  takeoverStatus?: string;
 }
 
 const AUDIT_DECLINE_RE = /(not interested|no thank|no need|don.?t need|already have|existing supplier|unsubscribe|stop email|pass for now|too expensive|no longer|婉拒|不需要|暂不考虑)/i;
+const AUDIT_NON_HUMAN_RE = /(undeliverable|delivery status notification|mail delivery failed|returned mail|failure notice|deferred|automatic reply|auto[\s-]?reply|automatisch|out of office|abwesenheitsnotiz|dziękujemy za kontakt|thank you for contacting|mailinblack|merry christmas|happy holidays|自动回复)/i;
 const AUDIT_QUOTE_RE = /(price|quote|quotation|pricelist|price list|proforma|\bpi\b|sample|moq|ddp|fob|cif|cost|offer|catalog|catalogue|报价|样品|目录)/i;
 
 function inferCountryZh(country?: string, email?: string): string {
@@ -343,13 +345,18 @@ function buildMailAuditModel(threads: AuditMailThread[]) {
   for (const t of threads) {
     totalMsgs += Number(t.messageCount || 0);
     const hay = `${t.subjectLatest || ""} ${t.snippetLatest || ""}`;
+    const savedType = t.aiAnalysis?.mailType;
+    if ((savedType && savedType !== "human") || AUDIT_NON_HUMAN_RE.test(hay)) {
+      declinedCount++;
+      continue;
+    }
     const isDeclined = AUDIT_DECLINE_RE.test(hay);
     if (isDeclined) {
       declinedCount++;
       continue;
     }
     const hrs = hoursOf(t.lastMessageAt);
-    if (t.lastDirection === "inbound") {
+    if (t.lastDirection === "inbound" && t.takeoverStatus !== "paused") {
       allPending.push(t);
       if (hrs <= 48) recent48h.push(t);
       else legacy48h.push(t);
@@ -414,14 +421,14 @@ export async function renderCommandWorkbench(): Promise<void> {
   }
 
   const mailAudit = buildMailAuditModel(mailOv?.threads || []);
-  // 同步左侧导航「邮件协同」实时待回复角标
+  // P0-3 单一口径：导航角标严格使用后端统一计算的 kpis.pendingReplyCount
   const navMailBadge = qs<HTMLElement>("#museMailNavBadge");
   if (navMailBadge) {
-    const n = mailAudit.allPending.length;
+    const n = data.kpis.pendingReplyCount;
     if (n > 0) {
       navMailBadge.textContent = n > 99 ? "99+" : String(n);
       navMailBadge.hidden = false;
-      navMailBadge.title = `实际待回复 ${n} 家（近48h ${mailAudit.recent48h.length} 家 · 历史遗漏 ${mailAudit.legacy48h.length} 家）`;
+      navMailBadge.title = `真人待回复 ${n} 家 · 超24h未回 ${data.kpis.overdue24hReplyCount} 家`;
     } else {
       navMailBadge.hidden = true;
     }
@@ -511,9 +518,9 @@ export async function renderCommandWorkbench(): Promise<void> {
         </div>
 
         <div class="nf-cmd-kpi clickable ${k.pendingReplyCount > 0 ? "danger" : "ok"}" data-cmd-jump="muse-mail">
-          <div class="nf-cmd-kpi-top"><span>④ 实发回复 & 待复</span><em>超24h: ${k.overdue24hReplyCount}</em></div>
-          <b>${k.pendingReplyCount} <small>位待回复</small></b>
-          <p>实发 ${k.totalMailOutbound}（AI ${k.totalMuseReplies} / 人工 ${k.totalHumanReplies}）</p>
+          <div class="nf-cmd-kpi-top"><span>④ 客户会话回信 & 待复</span><em>超24h: ${k.overdue24hReplyCount}</em></div>
+          <b>${k.pendingReplyCount} <small>位真人待回复</small></b>
+          <p>会话回信 ${k.totalMailOutbound}（不含开发信 · AI ${k.totalMuseReplies}/人工 ${k.totalHumanReplies}）</p>
         </div>
 
         <div class="nf-cmd-kpi clickable ${k.secretaryUrgentCount > 0 ? "danger" : "ok"}" data-cmd-jump="dashboard">
@@ -558,7 +565,7 @@ export async function renderCommandWorkbench(): Promise<void> {
         <div class="nf-cmd-card-head">
           <div>
             <b>🤖 AI 工作秘书 · 今日必办清单（系统自动扫描 ${activeSecretary.length} 项）</b>
-            <small>95% 待办由系统实时扫描 15 邮箱、获客自动流、L3 风控、样品、订单与资产缺口自动生成，处理完毕自动消单</small>
+            <small>95% 待办由系统实时扫描 10 邮箱、获客自动流、L3 风控、样品、订单与资产缺口自动生成，处理完毕自动消单</small>
           </div>
           <div class="nf-cmd-head-actions">
             <span class="nf-cmd-pill red">🔴 紧急 ${activeSecretary.filter((x) => x.severity === "urgent").length}</span>
@@ -717,8 +724,8 @@ export async function renderCommandWorkbench(): Promise<void> {
         <section class="nf-cmd-card">
           <div class="nf-cmd-card-head">
             <div>
-              <b>② 15 邮箱人效与积压全貌（共 ${m.mailboxRows.length} 个邮箱）</b>
-              <small>按待回复积压排序 · 发件队列：待发 ${k.pendingOutboxCount} / 失败 ${k.failedOutboxCount}</small>
+              <b>② 10 邮箱健康对账与积压全貌（共 ${m.mailboxRows.length} 箱 · 全部展示）</b>
+              <small>CRM 发件仅统计客户会话回信子集（不含冷开发信）· 出箱队列：待发 ${k.pendingOutboxCount} / 失败 ${k.failedOutboxCount}</small>
             </div>
             <button type="button" class="btn btn-primary nf-xs-btn" data-cmd-jump="muse-mail">进入邮件协同 →</button>
           </div>
@@ -726,21 +733,27 @@ export async function renderCommandWorkbench(): Promise<void> {
             <div class="nf-cmd-table-wrap">
               ${m.mailboxRows.length ? `
                 <table class="nf-cmd-table">
-                  <thead><tr><th>邮箱 / 负责人</th><th>客户</th><th>收信</th><th>实发(AI/人工)</th><th>待回复</th><th>超24h</th></tr></thead>
+                  <thead><tr><th>邮箱 / 负责人</th><th>最近同步</th><th>CRM收 / 箱收</th><th>CRM发 / 箱发</th><th>待回复</th><th>超24h</th></tr></thead>
                   <tbody>
-                    ${m.mailboxRows.slice(0, 8).map((row) => `
+                    ${m.mailboxRows.map((row: any) => {
+                      const crmOut = row.museReplies + row.humanReplies;
+                      const syncTxt = row.lastSyncedAt ? fmtTimeShort(row.lastSyncedAt) : "待上报";
+                      const lagBadge = row.isAlert ? `<span class="nf-cmd-pill red" style="margin-left:4px;">差值/滞后告警</span>` : "";
+                      const inRatio = row.hostingerInboxTotal > 0 ? `${row.inbound} / ${row.hostingerInboxTotal}` : `${row.inbound}`;
+                      const outRatio = row.hostingerSentTotal > 0 ? `${crmOut} / ${row.hostingerSentTotal}` : `${crmOut}`;
+                      return `
                       <tr class="clickable" data-cmd-jump="muse-mail">
-                        <td><b>${escapeHtml(row.mailbox)}</b><div class="nf-sub-cell">${escapeHtml(row.ownerName)}</div></td>
-                        <td>${row.threads}</td>
-                        <td>${row.inbound}</td>
-                        <td>${row.museReplies + row.humanReplies} <small style="color:#64748b;">(${row.museReplies}/${row.humanReplies})</small></td>
+                        <td><b>${escapeHtml(row.mailbox)}</b>${lagBadge}<div class="nf-sub-cell">${escapeHtml(row.ownerName)} · ${row.threads}会话</div></td>
+                        <td><span class="nf-sub-cell">${escapeHtml(syncTxt)}</span></td>
+                        <td><b style="color:${row.inboxDiff > 20 ? "#dc2626" : "#0f172a"};">${escapeHtml(inRatio)}</b></td>
+                        <td>${escapeHtml(outRatio)}</td>
                         <td><b style="color:${row.pendingReply > 0 ? "#dc2626" : "#16a34a"};">${row.pendingReply}</b></td>
                         <td>${row.overdue24h > 0 ? `<span class="nf-cmd-pill red">${row.overdue24h}</span>` : "-"}</td>
-                      </tr>
-                    `).join("")}
+                      </tr>`;
+                    }).join("")}
                   </tbody>
                 </table>
-              ` : `<div class="nf-muted-tip">暂无 15 邮箱同步数据</div>`}
+              ` : `<div class="nf-muted-tip">暂无 10 邮箱同步数据</div>`}
             </div>
           </div>
         </section>

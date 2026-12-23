@@ -7,6 +7,7 @@ export type MuseTakeoverStatus = "ai_active" | "human_takeover" | "paused";
 export type MuseIntentGrade = "A" | "B" | "C" | "";
 
 export interface MuseThreadAiAnalysis {
+  mailType?: "bounce" | "auto_reply" | "ticket_receipt" | "marketing" | "verification" | "human";
   intentGrade: "A" | "B" | "C";
   stage: string;
   summary: string;

@@ -102,6 +102,19 @@ export async function ensureMuseMailSchema(pool: mysql.Pool): Promise<void> {
     INDEX idx_muse_outbox_status(team_id, status, created_at),
     INDEX idx_muse_outbox_thread(thread_id, created_at)
   )`);
+
+  // === CUSTOM: P0-1 Per-mailbox Hostinger reconciliation heartbeat table ===
+  await pool.query(`CREATE TABLE IF NOT EXISTS mailbox_sync_status (
+    mailbox VARCHAR(160) PRIMARY KEY,
+    team_id VARCHAR(64) NOT NULL DEFAULT 'team_export',
+    inbox_total INT NOT NULL DEFAULT 0,
+    sent_total INT NOT NULL DEFAULT 0,
+    inbox_max_uid VARCHAR(64) NOT NULL DEFAULT '',
+    sent_max_uid VARCHAR(64) NOT NULL DEFAULT '',
+    synced_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    INDEX idx_mb_sync_team(team_id, synced_at)
+  )`);
 }
 
 function iso(value: unknown): string {
@@ -192,6 +205,17 @@ export interface MuseMailOutboxItem {
   sentAt: string;
 }
 
+export interface MailboxSyncStatusItem {
+  mailbox: string;
+  teamId: string;
+  inboxTotal: number;
+  sentTotal: number;
+  inboxMaxUid: string;
+  sentMaxUid: string;
+  syncedAt: string;
+  updatedAt: string;
+}
+
 export interface MuseMailRepository {
   listThreads(teamId: string): Promise<MuseMailThread[]>;
   getThreadById(id: string): Promise<MuseMailThread | null>;
@@ -207,6 +231,8 @@ export interface MuseMailRepository {
   listOutboxByThread(threadId: string): Promise<MuseMailOutboxItem[]>;
   updateOutboxStatus(id: string, status: "sent" | "failed", errorMessage?: string, sentAt?: string): Promise<void>;
   retryOutboxItem(id: string, teamId: string): Promise<boolean>;
+  upsertMailboxSyncStatus(item: MailboxSyncStatusItem): Promise<void>;
+  listMailboxSyncStatus(teamId: string): Promise<MailboxSyncStatusItem[]>;
 }
 
 class MysqlMuseMailRepository implements MuseMailRepository {
@@ -469,7 +495,7 @@ class MysqlMuseMailRepository implements MuseMailRepository {
   }
 
   async listOutboundMessages(teamId: string, limit = 150): Promise<MuseMailMessage[]> {
-    const safeLimit = Math.max(1, Math.min(300, Math.round(limit)));
+    const safeLimit = Math.max(1, Math.min(2000, Math.round(limit)));
     const isAll = !teamId || teamId === "all";
     const stored = isAll
       ? await queryRows<Record<string, any>>(
@@ -504,12 +530,62 @@ class MysqlMuseMailRepository implements MuseMailRepository {
         );
     return Number(result?.affectedRows || 0) > 0;
   }
+
+  async upsertMailboxSyncStatus(item: MailboxSyncStatusItem): Promise<void> {
+    const mb = item.mailbox.trim().toLowerCase();
+    if (!mb) return;
+    await this.pool.query(
+      `INSERT INTO mailbox_sync_status
+        (mailbox, team_id, inbox_total, sent_total, inbox_max_uid, sent_max_uid, synced_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+        team_id = VALUES(team_id),
+        inbox_total = VALUES(inbox_total),
+        sent_total = VALUES(sent_total),
+        inbox_max_uid = VALUES(inbox_max_uid),
+        sent_max_uid = VALUES(sent_max_uid),
+        synced_at = VALUES(synced_at),
+        updated_at = VALUES(updated_at)`,
+      [
+        mb,
+        item.teamId || "team_export",
+        Math.max(0, Math.round(Number(item.inboxTotal) || 0)),
+        Math.max(0, Math.round(Number(item.sentTotal) || 0)),
+        String(item.inboxMaxUid || "").slice(0, 64),
+        String(item.sentMaxUid || "").slice(0, 64),
+        mysqlDate(item.syncedAt || new Date().toISOString()),
+        mysqlDate(item.updatedAt || new Date().toISOString())
+      ]
+    );
+  }
+
+  async listMailboxSyncStatus(teamId: string): Promise<MailboxSyncStatusItem[]> {
+    const isAll = !teamId || teamId === "all";
+    const rows = isAll
+      ? await queryRows<Record<string, any>>(this.pool, "SELECT * FROM mailbox_sync_status ORDER BY mailbox ASC")
+      : await queryRows<Record<string, any>>(
+          this.pool,
+          "SELECT * FROM mailbox_sync_status WHERE team_id = ? OR team_id = 'team_export' ORDER BY mailbox ASC",
+          [teamId]
+        );
+    return rows.map((r) => ({
+      mailbox: String(r.mailbox || ""),
+      teamId: String(r.team_id || "team_export"),
+      inboxTotal: Number(r.inbox_total || 0),
+      sentTotal: Number(r.sent_total || 0),
+      inboxMaxUid: String(r.inbox_max_uid || ""),
+      sentMaxUid: String(r.sent_max_uid || ""),
+      syncedAt: iso(r.synced_at),
+      updatedAt: iso(r.updated_at)
+    }));
+  }
 }
 
 class MemoryMuseMailRepository implements MuseMailRepository {
   private threads = new Map<string, MuseMailThread>();
   private messages = new Map<string, MuseMailMessage[]>();
   private outbox = new Map<string, MuseMailOutboxItem>();
+  private mailboxSync = new Map<string, MailboxSyncStatusItem>();
 
   async listThreads(teamId: string): Promise<MuseMailThread[]> {
     const isAll = !teamId || teamId === "all";
@@ -610,6 +686,19 @@ class MemoryMuseMailRepository implements MuseMailRepository {
     existing.errorMessage = "";
     this.outbox.set(id, existing);
     return true;
+  }
+
+  async upsertMailboxSyncStatus(item: MailboxSyncStatusItem): Promise<void> {
+    const mb = item.mailbox.trim().toLowerCase();
+    if (!mb) return;
+    this.mailboxSync.set(mb, { ...item, mailbox: mb });
+  }
+
+  async listMailboxSyncStatus(teamId: string): Promise<MailboxSyncStatusItem[]> {
+    const isAll = !teamId || teamId === "all";
+    return [...this.mailboxSync.values()]
+      .filter((i) => isAll || !i.teamId || i.teamId === teamId)
+      .sort((a, b) => a.mailbox.localeCompare(b.mailbox));
   }
 }
 

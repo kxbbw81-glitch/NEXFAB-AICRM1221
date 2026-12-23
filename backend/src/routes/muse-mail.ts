@@ -4,6 +4,7 @@ import type { Express, Request, Response } from "express";
 import { requireAuth } from "../auth.js";
 import { readJsonSetting, writeJsonSetting } from "../json-settings.js";
 import { analyzeMuseMailThread, generateMuseHumanReplyDraft, getDefaultMuseReplyRules } from "../muse-mail-ai.js";
+import { classifyInboundMail, classifyThreadMessages, computePendingReplySummary, getThreadMailType } from "../muse-mail-classifier.js";
 import { detectMailLanguage, translateMail, type MailTranslateApiConfig } from "../mail-translate.js";
 import { getMuseMailRepository } from "../mysql-store/muse-mail.js";
 import { asyncRoute } from "../server-core.js";
@@ -313,6 +314,14 @@ async function ingestSingleMuseEvent(
   const bodyHtml = String(raw.bodyHtml ?? raw.body_html ?? raw.html ?? "").trim();
   const snippet = (bodyText || subject).replace(/\s+/g, " ").trim().slice(0, 260);
 
+  // P0-2：入站邮件先分类 mail_type，退信不建会话、不进待回复；自动回执/工单/营销不建线索
+  const inboundCls = direction === "inbound"
+    ? classifyInboundMail({ fromEmail: customerEmail, subject, bodyText })
+    : { mailType: "human" as const, label: "发件", reason: "" };
+  if (direction === "inbound" && inboundCls.mailType === "bounce") {
+    return { duplicated: false, skipped: true, mailType: "bounce" as const, thread: null, message: null };
+  }
+
   let thread = await repo.findThreadByCustomerEmail(teamId, customerEmail, mailbox);
   const owner = resolveOwnerByMailbox(teamId, mailbox);
 
@@ -324,10 +333,12 @@ async function ingestSingleMuseEvent(
     (l) => l.teamId === teamId && !l.deletedAt && (l.email || "").trim().toLowerCase() === customerEmail
   );
 
-  // 新陌生客户自动建线索（按账号策略或全局策略控制）
-  const allowCreateLead = account
-    ? account.autoCreateLead && (!account.onlyLeadOnInbound || direction === "inbound")
-    : config.autoCreateLead;
+  // 新陌生客户自动建线索（仅真人来信允许建线索；营销/自动回执/工单不建线索）
+  const allowCreateLead = (direction !== "inbound" || inboundCls.mailType === "human") && (
+    account
+      ? account.autoCreateLead && (!account.onlyLeadOnInbound || direction === "inbound")
+      : config.autoCreateLead
+  );
   if (!matchedCustomer && !matchedLead && allowCreateLead && owner) {
     const domain = extractDomain(customerEmail);
     const derivedCompany =
@@ -802,16 +813,21 @@ export function registerMuseMailRoutes(app: Express) {
     ].sort();
     const todayPrefix = new Date().toISOString().slice(0, 10);
     const recentOutbox = await repo.listRecentOutbox(user.teamId, 120);
+    const pendingSummary = computePendingReplySummary(visible);
+    const mailboxSyncStatus = await repo.listMailboxSyncStatus(user.teamId);
     const totalOutboundCount = visible.reduce((sum, t) => sum + t.museReplyCount + t.humanReplyCount, 0);
     const stats = {
       totalThreads: visible.length,
       todayActive: visible.filter((t) => t.lastMessageAt.startsWith(todayPrefix)).length,
-      gradeACount: visible.filter((t) => t.intentGrade === "A").length,
-      suggestTakeoverCount: visible.filter((t) => t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover).length,
+      gradeACount: visible.filter((t) => t.intentGrade === "A" && getThreadMailType(t) === "human").length,
+      suggestTakeoverCount: visible.filter((t) => t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover && getThreadMailType(t) === "human").length,
       humanTakeoverCount: visible.filter((t) => t.takeoverStatus === "human_takeover").length,
       totalMuseReplies: visible.reduce((sum, t) => sum + t.museReplyCount, 0),
       totalOutboundCount,
-      inboxPendingCount: visible.filter((t) => t.lastDirection === "inbound").length
+      inboxPendingCount: pendingSummary.pendingCount,
+      overdue24hCount: pendingSummary.overdue24hCount,
+      nonHumanCount: pendingSummary.nonHumanCount,
+      declinedCount: pendingSummary.declinedCount
     };
     const latestMessageAt = visible[0]?.lastMessageAt || "";
 
@@ -819,8 +835,112 @@ export function registerMuseMailRoutes(app: Express) {
       isSupervisor: isSupervisorRole(user.role),
       stats,
       syncStatus: buildSyncStatus(latestMessageAt, recentOutbox, totalOutboundCount),
+      mailboxSyncStatus,
       mailboxes,
       threads: filtered
+    });
+  }));
+
+  // P0-1：十箱对账心跳上报接口（由 Hostinger 同步脚本每轮上报每箱实数）
+  app.post("/api/muse/mailbox-heartbeat", asyncRoute(async (req: Request, res: Response) => {
+    const auth = await verifyMuseWebhookAuth(req);
+    if (!auth.ok) {
+      res.status(401).json({ ok: false, message: auth.reason || "鉴权失败" });
+      return;
+    }
+    lastSyncHeartbeatAt = new Date().toISOString();
+    const repo = getMuseMailRepository();
+    const teamId = auth.config.defaultTeamId || "team_export";
+    const items = Array.isArray(req.body?.mailboxes) ? req.body.mailboxes : [req.body];
+    let saved = 0;
+    for (const raw of items) {
+      const mailbox = cleanEmail(raw?.mailbox);
+      if (!mailbox) continue;
+      await repo.upsertMailboxSyncStatus({
+        mailbox,
+        teamId,
+        inboxTotal: Number(raw?.inboxTotal ?? raw?.inbox_total ?? 0),
+        sentTotal: Number(raw?.sentTotal ?? raw?.sent_total ?? 0),
+        inboxMaxUid: String(raw?.inboxMaxUid ?? raw?.inbox_max_uid ?? ""),
+        sentMaxUid: String(raw?.sentMaxUid ?? raw?.sent_max_uid ?? ""),
+        syncedAt: String(raw?.syncedAt ?? raw?.synced_at ?? lastSyncHeartbeatAt),
+        updatedAt: lastSyncHeartbeatAt
+      });
+      saved++;
+    }
+    res.json({ ok: true, saved, syncedAt: lastSyncHeartbeatAt });
+  }));
+
+  // P0-3：待回复单一口径计数接口（供导航角标 / 工作台 / 邮件列表统一读取）
+  app.get("/api/mail/pending-reply/count", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+    const repo = getMuseMailRepository();
+    const allTeamThreads = await repo.listThreads(user.teamId);
+    const visible = allTeamThreads.filter((t) => canUserSeeThread(user, t));
+    const summary = computePendingReplySummary(visible);
+    res.json({
+      ok: true,
+      pendingCount: summary.pendingCount,
+      overdue24hCount: summary.overdue24hCount,
+      recent48hCount: summary.recent48hCount,
+      legacy48hCount: summary.legacy48hCount,
+      nonHumanCount: summary.nonHumanCount,
+      declinedCount: summary.declinedCount,
+      totalThreads: visible.length,
+      threadIds: summary.pendingThreads.map((t) => t.id)
+    });
+  }));
+
+  // P0-2：存量会话一键重分类接口（输出重分类前后待回复数与分级对照）
+  app.post("/api/muse-mail/reclassify-all", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可执行存量重分类" });
+      return;
+    }
+    const repo = getMuseMailRepository();
+    const threads = await repo.listThreads(user.teamId);
+    const beforeRawInboundPending = threads.filter((t) => t.lastDirection === "inbound").length;
+    const beforeGradeA = threads.filter((t) => t.intentGrade === "A").length;
+    const byMailType: Record<string, number> = {};
+    const byGrade: Record<string, number> = { A: 0, B: 0, C: 0 };
+
+    for (const t of threads) {
+      const msgs = await repo.listMessagesByThread(t.id);
+      const { primaryMailType, lastHumanInboundAt, lastOutboundAt } = classifyThreadMessages(t, msgs);
+      const analysis = await analyzeMuseMailThread(t, msgs);
+      analysis.mailType = primaryMailType;
+      t.aiAnalysis = analysis;
+      t.intentGrade = analysis.intentGrade;
+      t.stageLabel = analysis.stage;
+      t.aiAnalyzedAt = analysis.updatedAt;
+      if (primaryMailType !== "human" && lastOutboundAt) {
+        t.lastDirection = "outbound_muse";
+      } else if (lastHumanInboundAt && lastOutboundAt && Date.parse(lastOutboundAt) >= Date.parse(lastHumanInboundAt)) {
+        t.lastDirection = "outbound_muse";
+      }
+      t.updatedAt = new Date().toISOString();
+      await repo.upsertThread(t);
+      byMailType[primaryMailType] = (byMailType[primaryMailType] || 0) + 1;
+      byGrade[t.intentGrade || "C"] = (byGrade[t.intentGrade || "C"] || 0) + 1;
+    }
+
+    const afterSummary = computePendingReplySummary(threads);
+    res.json({
+      ok: true,
+      totalThreads: threads.length,
+      beforeRawInboundPending,
+      afterPendingCount: afterSummary.pendingCount,
+      afterOverdue24hCount: afterSummary.overdue24hCount,
+      beforeGradeA,
+      afterGradeA: byGrade.A,
+      nonHumanCount: afterSummary.nonHumanCount,
+      declinedCount: afterSummary.declinedCount,
+      byMailType,
+      byGrade
     });
   }));
 
@@ -1365,7 +1485,17 @@ export function registerMuseMailRoutes(app: Express) {
       return;
     }
     const config = await getOrInitMuseConfig();
-    res.json({ config });
+    const rawSecret = String(config.webhookSecret || "");
+    const maskedSecret = rawSecret.length > 8
+      ? `${rawSecret.slice(0, 4)}****${rawSecret.slice(-4)}`
+      : rawSecret ? "****" : "";
+    res.json({
+      config: {
+        ...config,
+        webhookSecret: maskedSecret,
+        webhookSecretMasked: true
+      }
+    });
   }));
 
   app.put("/api/muse-mail/config", requireAuth, asyncRoute(async (req: Request, res: Response) => {

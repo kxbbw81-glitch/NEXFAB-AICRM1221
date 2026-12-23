@@ -3,6 +3,7 @@ import type { Express, Request, Response } from "express";
 import { requireAuth } from "../auth.js";
 import { readJsonSetting } from "../json-settings.js";
 import { translateMail } from "../mail-translate.js";
+import { computePendingReplySummary, getThreadMailType, isThreadPendingReply } from "../muse-mail-classifier.js";
 import { getMuseMailRepository } from "../mysql-store/muse-mail.js";
 import { getQuoteGovernanceRepository } from "../mysql-store/quote-governance.js";
 import { getSamplesRepository } from "../mysql-store/samples.js";
@@ -308,20 +309,26 @@ export function registerWorkbenchCommandRoutes(app: Express) {
     const openRatePct = totalOutboundSent > 0 ? r1((totalOpened / totalOutboundSent) * 100) : 0;
     const replyRatePct = totalOutboundSent > 0 ? r1((totalReplied / totalOutboundSent) * 100) : 0;
 
-    // 也统计 15 邮箱的今日/累计实发（很多团队直接走 Hostinger 15 邮箱发开发信）
+    // P0-1 & P0-3：10 邮箱统计统一走单一口径（仅客户会话回信子集，不含冷开发信）
+    const pendingSummary = computePendingReplySummary(visibleThreads);
+    const mailboxSyncList = await getMuseMailRepository().listMailboxSyncStatus(user.teamId).catch(() => []);
+    const syncByMailbox = new Map(mailboxSyncList.map((s) => [s.mailbox.toLowerCase(), s]));
+
     const totalInboundMails = visibleThreads.reduce((s, t) => s + (t.inboundCount || 0), 0);
     const totalMuseReplies = visibleThreads.reduce((s, t) => s + (t.museReplyCount || 0), 0);
     const totalHumanReplies = visibleThreads.reduce((s, t) => s + (t.humanReplyCount || 0), 0);
     const totalMailOutbound = totalMuseReplies + totalHumanReplies;
     const todayActiveThreads = visibleThreads.filter((t) => (t.lastMessageAt || "").startsWith(todayStr)).length;
-    const pendingReplyThreads = visibleThreads.filter((t) => t.lastDirection === "inbound");
-    const overdue24hReplyThreads = pendingReplyThreads.filter((t) => hoursAgo(t.lastMessageAt) >= 24);
-    const suggestTakeoverThreads = visibleThreads.filter((t) => t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover);
-    const gradeAThreads = visibleThreads.filter((t) => t.intentGrade === "A");
+    const pendingReplyThreads = pendingSummary.pendingThreads;
+    const overdue24hReplyThreads = pendingSummary.overdue24hThreads;
+    const suggestTakeoverThreads = visibleThreads.filter(
+      (t) => t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover && getThreadMailType(t) === "human"
+    );
+    const gradeAThreads = visibleThreads.filter((t) => t.intentGrade === "A" && getThreadMailType(t) === "human");
     const pendingOutboxCount = recentOutbox.filter((o) => o.status === "pending").length;
     const failedOutboxItems = recentOutbox.filter((o) => o.status === "failed");
 
-    // 按邮箱/负责人横向人效积压表
+    // 按邮箱/负责人横向人效积压表 + Hostinger 实数对账（全量 10 箱）
     const mailboxMap = new Map<string, {
       mailbox: string;
       ownerName: string;
@@ -333,32 +340,63 @@ export function registerWorkbenchCommandRoutes(app: Express) {
       overdue24h: number;
       suggestTakeover: number;
       gradeA: number;
+      hostingerInboxTotal: number;
+      hostingerSentTotal: number;
+      inboxDiff: number;
+      lastSyncedAt: string;
+      lagMinutes: number;
+      isAlert: boolean;
     }>();
+    const ensureMailboxRow = (mb: string, ownerName = "待分配") => {
+      const key = (mb || "未分组邮箱").toLowerCase();
+      let row = mailboxMap.get(key);
+      if (!row) {
+        const hb = syncByMailbox.get(key);
+        const lagMin = hb?.syncedAt ? Math.max(0, Math.round((Date.now() - Date.parse(hb.syncedAt)) / 60_000)) : -1;
+        row = {
+          mailbox: mb || "未分组邮箱",
+          ownerName,
+          threads: 0,
+          inbound: 0,
+          museReplies: 0,
+          humanReplies: 0,
+          pendingReply: 0,
+          overdue24h: 0,
+          suggestTakeover: 0,
+          gradeA: 0,
+          hostingerInboxTotal: hb?.inboxTotal || 0,
+          hostingerSentTotal: hb?.sentTotal || 0,
+          inboxDiff: 0,
+          lastSyncedAt: hb?.syncedAt || "",
+          lagMinutes: lagMin,
+          isAlert: false
+        };
+        mailboxMap.set(key, row);
+      }
+      return row;
+    };
+    for (const hb of mailboxSyncList) {
+      ensureMailboxRow(hb.mailbox, "已接入");
+    }
     for (const t of visibleThreads) {
-      const key = (t.mailbox || "未分组邮箱").toLowerCase();
-      const row = mailboxMap.get(key) || {
-        mailbox: t.mailbox || "未分组邮箱",
-        ownerName: t.ownerName || "待分配",
-        threads: 0,
-        inbound: 0,
-        museReplies: 0,
-        humanReplies: 0,
-        pendingReply: 0,
-        overdue24h: 0,
-        suggestTakeover: 0,
-        gradeA: 0
-      };
+      const row = ensureMailboxRow(t.mailbox || "未分组邮箱", t.ownerName || "待分配");
+      if (row.ownerName === "待分配" || row.ownerName === "已接入") {
+        if (t.ownerName) row.ownerName = t.ownerName;
+      }
       row.threads += 1;
       row.inbound += t.inboundCount || 0;
       row.museReplies += t.museReplyCount || 0;
       row.humanReplies += t.humanReplyCount || 0;
-      if (t.lastDirection === "inbound") {
+      if (isThreadPendingReply(t)) {
         row.pendingReply += 1;
         if (hoursAgo(t.lastMessageAt) >= 24) row.overdue24h += 1;
       }
-      if (t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover) row.suggestTakeover += 1;
-      if (t.intentGrade === "A") row.gradeA += 1;
-      mailboxMap.set(key, row);
+      if (t.takeoverStatus === "ai_active" && t.aiAnalysis?.suggestTakeover && getThreadMailType(t) === "human") row.suggestTakeover += 1;
+      if (t.intentGrade === "A" && getThreadMailType(t) === "human") row.gradeA += 1;
+    }
+    for (const row of mailboxMap.values()) {
+      row.inboxDiff = row.hostingerInboxTotal > 0 ? Math.max(0, row.hostingerInboxTotal - row.inbound) : 0;
+      row.isAlert = (row.hostingerInboxTotal > 0 && row.inboxDiff > 20) || (row.lagMinutes >= 0 && row.lagMinutes > 30);
     }
     const mailboxRows = [...mailboxMap.values()].sort((a, b) => b.pendingReply - a.pendingReply || b.threads - a.threads);
 
@@ -799,7 +837,7 @@ export function registerWorkbenchCommandRoutes(app: Express) {
           current: (aiModelReady ? 1 : 0) + (visibleThreads.length > 0 ? 1 : 0) + (fxReviewedDaysAgo < 7 ? 1 : 0),
           total: 3,
           pct: Math.round((((aiModelReady ? 1 : 0) + (visibleThreads.length > 0 ? 1 : 0) + (fxReviewedDaysAgo < 7 ? 1 : 0)) / 3) * 100),
-          hint: `AI模型:${aiModelReady ? "已配" : "未配"} · 15邮箱:${visibleThreads.length}会话 · 核算汇率:USD ${usdFx}`,
+          hint: `AI模型:${aiModelReady ? "已配" : "未配"} · 10邮箱:${visibleThreads.length}会话 · 核算汇率:USD ${usdFx}`,
           jump: "quote-governance"
         }
       ]
