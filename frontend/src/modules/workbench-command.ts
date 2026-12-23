@@ -783,7 +783,7 @@ export async function renderCommandWorkbench(): Promise<void> {
           <div class="nf-cmd-card-head">
             <div>
               <b>③ 今日 3D 打印机 & 耗材行业真实情报</b>
-              <small>实时抓取 3DPrint / 3D Printing Industry / All3DP / Fabbaloo · 自动中文标题 + 一键转待办</small>
+              <small>实时抓取 南极熊3D打印 / 3D Printing Industry / 3Dnatives / VoxelMatters · 自动中文标题 + 一键转待办</small>
             </div>
             <button type="button" class="btn secondary nf-xs-btn" id="nfRefreshIndustryBtn">刷新实时情报</button>
           </div>

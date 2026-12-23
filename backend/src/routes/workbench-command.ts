@@ -129,11 +129,11 @@ async function fetchLiveIndustryRadar(force = false): Promise<{
     };
   }
 
-  const feeds = [
-    { name: "3D Printing Industry", url: "https://3dprintingindustry.com/feed/", isZh: false },
-    { name: "VoxelMatters (3D耗材/设备)", url: "https://www.voxelmatters.com/feed/", isZh: false },
-    { name: "Google News · 3D打印中文", url: "https://news.google.com/rss/search?q=3D%E6%89%93%E5%8D%B0%E6%9C%BA+OR+3D%E6%89%93%E5%8D%B0%E8%80%97%E6%9D%90&hl=zh-CN&gl=CN&ceid=CN:zh-Hans", isZh: true },
-    { name: "Google News · 3D Filament", url: "https://news.google.com/rss/search?q=%223D+printing+filament%22+OR+%223D+printer%22&hl=en-US&gl=US&ceid=US:en", isZh: false }
+  const feeds: Array<{ name: string; url: string; isZh: boolean; parser?: "rss" | "nanjixiong" }> = [
+    { name: "南极熊 3D 打印网", url: "https://www.nanjixiong.com/", isZh: true, parser: "nanjixiong" },
+    { name: "3D Printing Industry", url: "https://3dprintingindustry.com/feed/", isZh: false, parser: "rss" },
+    { name: "3Dnatives", url: "https://www.3dnatives.com/en/feed/", isZh: false, parser: "rss" },
+    { name: "VoxelMatters (3D耗材/设备)", url: "https://www.voxelmatters.com/feed/", isZh: false, parser: "rss" }
   ];
 
   const collected: Array<{ title: string; link: string; pubDate: string; source: string; isZh: boolean }> = [];
@@ -142,18 +142,33 @@ async function fetchLiveIndustryRadar(force = false): Promise<{
   await Promise.all(
     feeds.map(async (f) => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
+      const timer = setTimeout(() => controller.abort(), 9000);
       try {
         const resp = await fetch(f.url, {
           headers: {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            Accept: "application/rss+xml, application/xml, text/xml, */*"
+            Accept: "application/rss+xml, application/xml, text/xml, text/html, */*"
           },
           signal: controller.signal
         });
         if (!resp.ok) return;
-        const xml = await resp.text();
-        const items = parseRssItems(xml, f.name, 4);
+        const body = await resp.text();
+        let items: Array<{ title: string; link: string; pubDate: string; source: string }> = [];
+        if (f.parser === "nanjixiong") {
+          const seen = new Set<string>();
+          const matches = [...body.matchAll(/<a[^>]+href="(https?:\/\/www\.nanjixiong\.com\/thread-\d+-1-1\.html|thread-\d+-1-1\.html)"[^>]*>([^<]{8,90})<\/a>/gi)];
+          for (const m of matches) {
+            const rawHref = m[1].startsWith("http") ? m[1] : `https://www.nanjixiong.com/${m[1]}`;
+            const title = decodeXmlEntities(m[2]).trim();
+            if (!title || seen.has(rawHref) || seen.has(title) || /登录|注册|下载|置顶|广告/.test(title)) continue;
+            seen.add(rawHref);
+            seen.add(title);
+            items.push({ title, link: rawHref, pubDate: new Date().toISOString(), source: f.name });
+            if (items.length >= 5) break;
+          }
+        } else {
+          items = parseRssItems(body, f.name, 4);
+        }
         if (items.length) {
           sourcesOk.push(f.name);
           collected.push(...items.map((it) => ({ ...it, isZh: f.isZh })));
