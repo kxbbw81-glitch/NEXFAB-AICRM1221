@@ -307,6 +307,7 @@ export const viewLabels: Record<string, string> = {
   leads: "线索",
   customers: "客户",
   suppliers: "供应商",
+  products: "产品库",
   "packaging-plans": "包装方案",
   "customer-pool": "客户公池",
   whatsapp: "即刻沟通",

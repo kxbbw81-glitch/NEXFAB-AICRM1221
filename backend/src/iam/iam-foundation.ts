@@ -577,7 +577,18 @@ async function seedLegacyCompatibility(pool: mysql.Pool) {
   for (const role of ["sales", "manager", "admin"] as const) {
     for (const permission of IAM_PERMISSION_CATALOG) {
       const scope = legacyPermissionScope(role, permission.code);
-      if (!scope) continue;
+      if (!scope) {
+        // === CUSTOM(nexfab v5.3.1-nf.11): 同步回收内置角色已移除的权限（如 manager 的 product.manage、sales 的 customer.delete/export） ===
+        if (role === "sales" || role === "manager") {
+          await pool.query(
+            `DELETE rpb FROM role_permission_bindings rpb
+             JOIN roles r ON r.id = rpb.role_id AND r.tenant_id = rpb.tenant_id
+             WHERE r.code = ? AND rpb.permission_code = ?`,
+            [`legacy_${role}`, permission.code]
+          );
+        }
+        continue;
+      }
       await pool.query(
         `INSERT IGNORE INTO role_permission_bindings
           (id, tenant_id, role_id, permission_code, scope_mode, created_at)

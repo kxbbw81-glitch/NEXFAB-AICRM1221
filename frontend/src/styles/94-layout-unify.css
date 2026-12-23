@@ -235,3 +235,25 @@
 #quick-quote .qq-table td {
   vertical-align: middle;
 }
+
+/* === CUSTOM(nexfab v5.3.1-nf.11): 1280px 窄屏适配（工具中心徽章防折行 + 供应商列表紧凑排版） === */
+.tool-card-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+  word-break: keep-all;
+}
+
+@media (max-width: 1400px) {
+  #suppliers .customer-desktop-table table th,
+  #suppliers .customer-desktop-table table td {
+    padding: 8px 8px;
+    font-size: 12.5px;
+  }
+  #suppliers .customer-desktop-table table th:nth-child(2) {
+    width: 72px !important;
+  }
+  #suppliers .customer-desktop-table table th:last-child,
+  #suppliers .customer-desktop-table table td:last-child {
+    white-space: nowrap;
+  }
+}

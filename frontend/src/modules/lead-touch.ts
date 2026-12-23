@@ -7,7 +7,7 @@
  * 状态归属是「页面级」而不是「弹窗级」：关掉弹窗、切到别的视图、刷新页面都还能
  * 看到同一条任务在跑（activeTaskId 存 localStorage，进页面时以服务端 active 为准）。
  */
-import { openModal } from "../prototype-api";
+import { openModal, state } from "../prototype-api";
 import { badge, escapeHtml, qs } from "./shared";
 import { api, setButtonPending, toast } from "./ui";
 
@@ -1339,6 +1339,7 @@ async function taskAction(action: "pause" | "resume" | "stop", options: { keepOp
 
 /** 进页面时的接续：服务端还有在跑的任务就挂上去轮询 */
 export async function hydrateLeadTouch() {
+  if (!state.user) return;
   try {
     const data = await api<{ active: TouchTask | null }>("/api/lead-touch/tasks");
     if (data.active) {

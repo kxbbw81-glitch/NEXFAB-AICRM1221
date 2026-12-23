@@ -8,6 +8,7 @@
  * 推什么由规则决定：开发信首次打开 / 再次打开 / 链接点击 / 客户回信 / 广告表单线索。
  * 配置存在服务端（Secret 加密、只写不读），推送结果留在服务端的最近 200 条记录里。
  */
+import { state } from "../prototype-api";
 import { escapeHtml, qs, qsa } from "./shared";
 import { api, setButtonPending, toast } from "./ui";
 
@@ -221,6 +222,7 @@ function collectPayload() {
 }
 
 export async function loadWecomPushSettings(options: { silent?: boolean } = {}) {
+  if (!state.user) return;
   if (!qs<HTMLElement>("#wecomPushSection")) return;
   if (wecomLoading) return;
   wecomLoading = true;

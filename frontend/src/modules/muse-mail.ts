@@ -1023,14 +1023,14 @@ function renderPanelHtml() {
       <header class="mm-topbar">
         <div>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px;">
-            <p class="eyebrow" style="margin:0;font-size:11.5px;color:var(--brand,#185FA5);font-weight:700;">MAIL COLLABORATION · 15 邮箱实时协同</p>
+            <p class="eyebrow" style="margin:0;font-size:11.5px;color:var(--brand,#185FA5);font-weight:700;">MAIL COLLABORATION · ${mmState.mailboxes.length || 10} 邮箱实时协同</p>
             <span class="mm-sync-pill ${syncStatus.online ? "is-online" : "is-idle"}">
               <i></i>${escapeHtml(hbLabel)}
             </span>
           </div>
           <h1>邮件协同与客户分析</h1>
           <p class="mm-sub">
-            ${isSupervisor ? "主管/管理员视图：全团队 15 邮箱透明可见 · 支持实时同步、独立发件箱、直接写信与多封邮件 AI 洞察" : "业务员视图：展示归属您的客户往来邮件、发件箱记录与 AI 分析"}
+            ${isSupervisor ? `主管/管理员视图：全团队 ${mmState.mailboxes.length || 10} 邮箱透明可见 · 支持实时同步、独立发件箱、直接写信与多封邮件 AI 洞察` : "业务员视图：展示归属您的客户往来邮件、发件箱记录与 AI 分析"}
           </p>
         </div>
         <div class="mm-actions">
