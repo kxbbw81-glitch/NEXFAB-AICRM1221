@@ -1,7 +1,7 @@
 // === CUSTOM: Multi-Email Thread AI Customer Analysis Engine ===
 import { callAiModelResilient, extractJsonObject } from "./ai-model-runtime.js";
 import { getStore } from "./store.js";
-import type { AiModelConfig, MuseMailMessage, MuseMailThread, MuseThreadAiAnalysis } from "./types.js";
+import type { AiModelConfig, MuseMailMessage, MuseMailThread, MuseReplyDraftResult, MuseReplyRule, MuseThreadAiAnalysis } from "./types.js";
 
 function pickEnabledAiConfig(teamId: string): AiModelConfig | null {
   const store = getStore();
@@ -236,5 +236,313 @@ ${transcript}`;
     };
   } catch {
     return fallback;
+  }
+}
+
+export function getDefaultMuseReplyRules(): MuseReplyRule[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: "mrr_inquiry_quote",
+      name: "新询盘首响与阶梯报价",
+      category: "inquiry_quote",
+      enabled: true,
+      triggerKeywords: ["price", "quote", "quotation", "catalog", "moq", "fob", "cif", "ddp", "inquiry", "报价", "目录"],
+      requiredPoints: "1) 明确厂家直供（NexFab 3D Printing Filament），支持 RoHS/REACH/MSDS/TDS；2) 报价有效期 7 天；3) 默认付款方式为 T/T（电汇）；4) 询问目标采购量、目的港/邮编及所需材质颜色，以便出精准含运费落地价。",
+      forbiddenPoints: "严禁主动提及或推荐 PayPal；严禁编造未经确认的认证或超低价；严禁与右侧 Muse 历史承诺矛盾。",
+      tone: "专业务实、外贸厂家直接口吻、简洁清晰",
+      templateEn: `Hi {{customerName}},
+
+Thank you for reaching out to NexFab! I am {{senderName}}, taking over your inquiry personally to make sure you get accurate factory pricing and fast technical support.
+
+We manufacture industrial and standard FDM 3D printing filaments (PLA+, PETG, ABS, ASA, PA-CF, PAHT-CF, TPU, etc.) with full TDS, RoHS, REACH, and MSDS documentation.
+
+To prepare an exact quotation (valid for 7 days, standard T/T payment terms), could you please confirm:
+1. Preferred materials, colors, and diameter (1.75mm / 2.85mm)
+2. Estimated quantity (trial order or bulk)
+3. Destination city / postal code & preferred trade term (FOB / CIF / DDP)
+
+Once confirmed, I will send over our formal tiered price sheet and shipping comparison right away.
+
+Best regards,
+{{senderName}}
+NexFab 3D Printing Materials`,
+      isBuiltin: true,
+      updatedAt: now
+    },
+    {
+      id: "mrr_sample_confirm",
+      name: "免费样品确认与索要收件信息",
+      category: "sample_confirm",
+      enabled: true,
+      triggerKeywords: ["sample", "trial", "test", "spool", "demo", "free sample", "样品", "试样", "打样"],
+      requiredPoints: "1) 按公司 SOP v3.10 说明：支持提供最多 5 卷免费样品（客户承担运费/运费到付或预付 DDP 快递费）；2) 确认具体材质、颜色、线径（1.75mm/2.85mm）及净重；3) 索要收件人姓名、公司名、详细地址、邮编、联系电话及税号（EORI/VAT/Tax ID，如欧洲/南美需要）。",
+      forbiddenPoints: "严禁承诺超过 5 卷免费样品或免运费（除非老板特批）；严禁主动提 PayPal。",
+      tone: "热情高效、条款清晰、方便客户一步回复",
+      templateEn: `Hi {{customerName}},
+
+Thank you for your interest in testing our filaments! I am {{senderName}} and will personally arrange your sample shipment.
+
+Under our sample policy, we are happy to provide up to 5 free sample spools (1kg/spool) for your print-farm evaluation, with courier freight covered by the buyer (freight collect via your DHL/FedEx account, or prepaid door-to-door shipping quoted at cost).
+
+To dispatch your samples smoothly, please confirm:
+1. Exact materials, colors & diameter (e.g. PLA+ / PETG / PAHT-CF, 1.75mm)
+2. Consignee full name, company name & phone number
+3. Full shipping address with postal code (and VAT / EORI / Tax ID if applicable)
+4. Your preferred courier account, or let us quote the best door-to-door air rate
+
+Once received, we will prepare the samples within 1–2 working days and share the tracking number promptly.
+
+Best regards,
+{{senderName}}
+NexFab 3D Printing Materials`,
+      isBuiltin: true,
+      updatedAt: now
+    },
+    {
+      id: "mrr_price_objection",
+      name: "客户砍价 / 价格异议应对",
+      category: "price_objection",
+      enabled: true,
+      triggerKeywords: ["expensive", "cheaper", "lower", "target price", "competitor", "discount", "match", "太贵", "便宜", "降价"],
+      requiredPoints: "1) 不生硬拒绝，先肯定客户反馈并说明质量与公差优势（±0.02mm 激光测径、真空铝箔防潮包装、稳定批次一致性）；2) 守住公司利润底线，不无条件降价；3) 给出建设性降本方案：按阶梯量（500/1000 卷）优化单价、海运/卡航拼柜降运费，或提供性价比更高的标准料方案；4) 报价有效期 7 天，默认 T/T。",
+      forbiddenPoints: "严禁未核算成本直接答应低于底线的目标价；严禁贬低客户现有供应商；严禁主动提 PayPal。",
+      tone: "沉稳自信、有理有据、以价值和总落地成本引导成交",
+      templateEn: `Hi {{customerName}},
+
+Thank you for sharing your target price openly—I completely understand the importance of keeping your landed cost competitive.
+
+Our pricing reflects tight ±0.02mm diameter tolerance, virgin resin consistency (zero clogging on long print-farm runs), and moisture-proof vacuum packaging. Rather than compromising material quality, here are two practical ways we can bring your total landed cost closer to your target:
+1. Volume Tier Optimization: Stepping up to our 500-spool or 1,000-spool tier unlocks our sharpest factory unit rate.
+2. Freight Optimization: Switching from express air to sea/rail DDP consolidation typically cuts shipping cost per spool by 40%–60%.
+
+Could you let me know your target order quantity and required delivery window? I will run an updated landed-cost breakdown for you today (valid for 7 days, T/T terms).
+
+Best regards,
+{{senderName}}
+NexFab 3D Printing Materials`,
+      isBuiltin: true,
+      updatedAt: now
+    },
+    {
+      id: "mrr_pi_close",
+      name: "推进试单 / 确认 PI 条款",
+      category: "pi_close",
+      enabled: true,
+      triggerKeywords: ["pi", "proforma", "invoice", "order", "po", "deposit", "payment", "lead time", "下单", "合同", "水单"],
+      requiredPoints: "1) 确认正式 Proforma Invoice (PI) 所需开票信息（公司抬头、地址、收货人、税号）；2) 明确标准付款条款（T/T 30% 定金安排生产，70% 见提单副本或出货前付清，报价/PI 7 天有效）；3) 确认生产交期与装箱规格，推动尽快锁单排产。",
+      forbiddenPoints: "严禁随意放账期（OA/赊账）；严禁主动提 PayPal；严禁与先前报价/PI 数据冲突。",
+      tone: "利落专业、推进成交、细节零遗漏",
+      templateEn: `Hi {{customerName}},
+
+Great to hear you are ready to move forward with the trial order! I will prepare the formal Proforma Invoice (PI) and Packing List for you right away.
+
+To finalize the PI accurately (standard terms: T/T 30% deposit to start production, 70% balance before shipment; valid for 7 days), please confirm:
+1. Billing company name, address, and VAT/EORI/Tax ID
+2. Final SKU list (material, color, diameter, spool quantity)
+3. Preferred shipping method & destination port/address
+
+As soon as we confirm these details, I will send the signed PI and lock in our production slot so your order ships on schedule.
+
+Best regards,
+{{senderName}}
+NexFab 3D Printing Materials`,
+      isBuiltin: true,
+      updatedAt: now
+    },
+    {
+      id: "mrr_gentle_followup",
+      name: "温和跟进 / 激活沉默客户",
+      category: "gentle_followup",
+      enabled: true,
+      triggerKeywords: ["follow up", "update", "status", "check in", "later", "busy", "跟进", "考虑"],
+      requiredPoints: "1) 轻松简短不施压，提及上次沟通的具体主题；2) 提供一个小价值点（如最新工程料 TDS、最新海运/空运特惠价、或 5 卷免费样品支持）；3) 给出一个极低门槛的回复问题。",
+      forbiddenPoints: "严禁连续催促或责怪客户没回复；严禁写超长推销文。",
+      tone: "温和友好、短小精悍、高回复率",
+      templateEn: `Hi {{customerName}},
+
+Hope your week is going well! Just a quick check-in regarding our previous conversation on {{subjectShort}}.
+
+No rush at all—we recently updated our shipping rates and have fresh stock ready for PLA+, PETG, and engineering filaments (PA-CF / PAHT-CF / ASA). If you would like updated landed pricing or up to 5 free sample spools for testing, just reply with the materials you are currently running and I will take care of the rest.
+
+Best regards,
+{{senderName}}
+NexFab 3D Printing Materials`,
+      isBuiltin: true,
+      updatedAt: now
+    }
+  ];
+}
+
+function pickBestReplyRule(
+  rules: MuseReplyRule[],
+  requestedRuleId: string,
+  thread: MuseMailThread,
+  messages: MuseMailMessage[],
+  instruction: string
+): MuseReplyRule {
+  const activeRules = rules.filter((r) => r.enabled);
+  const pool = activeRules.length ? activeRules : getDefaultMuseReplyRules();
+  if (requestedRuleId && requestedRuleId !== "auto") {
+    const exact = pool.find((r) => r.id === requestedRuleId);
+    if (exact) return exact;
+  }
+
+  const latestInbound = [...messages].reverse().find((m) => m.direction === "inbound");
+  const hay = `${latestInbound?.subject || thread.subjectLatest || ""} ${latestInbound?.bodyText || thread.snippetLatest || ""} ${thread.stageLabel || ""} ${instruction || ""}`.toLowerCase();
+
+  let best = pool[0];
+  let bestScore = -1;
+  for (const rule of pool) {
+    let score = 0;
+    for (const kw of rule.triggerKeywords || []) {
+      const k = kw.trim().toLowerCase();
+      if (k && hay.includes(k)) score += 2;
+    }
+    if (rule.category === "pi_close" && thread.intentGrade === "A") score += 1;
+    if (rule.category === "sample_confirm" && /sample|试样|样品/.test(hay)) score += 3;
+    if (rule.category === "price_objection" && /expensive|cheaper|target price|competitor|太贵|降价/.test(hay)) score += 3;
+    if (score > bestScore) {
+      bestScore = score;
+      best = rule;
+    }
+  }
+  return best;
+}
+
+function renderTemplateFallback(
+  rule: MuseReplyRule,
+  thread: MuseMailThread,
+  senderName: string,
+  instruction: string
+): string {
+  const customerName = (thread.customerName || "").trim() || (thread.customerEmail.split("@")[0] || "there");
+  const subjectShort = (thread.subjectLatest || "3D printing filaments").replace(/^re:\s*/i, "").trim();
+  let body = (rule.templateEn || "")
+    .replace(/\{\{customerName\}\}/g, customerName)
+    .replace(/\{\{company\}\}/g, thread.company || "your team")
+    .replace(/\{\{senderName\}\}/g, senderName || "Sales Team")
+    .replace(/\{\{subjectShort\}\}/g, subjectShort);
+  if (instruction.trim()) {
+    body = `${body.trim()}\n\n[Note to adjust before sending / 补充要求]: ${instruction.trim()}`;
+  }
+  return body.trim();
+}
+
+export async function generateMuseHumanReplyDraft(params: {
+  thread: MuseMailThread;
+  messages: MuseMailMessage[];
+  rules: MuseReplyRule[];
+  requestedRuleId?: string;
+  instruction?: string;
+  previousDraft?: string;
+  editedDraft?: string;
+  senderName: string;
+}): Promise<MuseReplyDraftResult> {
+  const {
+    thread,
+    messages,
+    rules,
+    requestedRuleId = "auto",
+    instruction = "",
+    previousDraft = "",
+    editedDraft = "",
+    senderName
+  } = params;
+  const isReviseMode = Boolean(editedDraft.trim());
+  const matchedRule = pickBestReplyRule(rules, requestedRuleId, thread, messages, `${instruction} ${editedDraft}`);
+  const rawSub = (thread.subjectLatest || "Your 3D Filament Inquiry").trim();
+  const defaultSubject = /^re:/i.test(rawSub) ? rawSub : `Re: ${rawSub}`;
+  const commitmentsChecked = (thread.aiAnalysis?.museCommitments || []).filter(Boolean).slice(0, 5);
+  const fallbackBody = isReviseMode
+    ? editedDraft.trim()
+    : renderTemplateFallback(matchedRule, thread, senderName, instruction);
+
+  const fallbackResult: MuseReplyDraftResult = {
+    subject: defaultSubject,
+    bodyText: fallbackBody,
+    zhSummary: isReviseMode
+      ? `已保留你在草稿中的修改内容（当前未连接在线 AI 模型；接入 AI 模型后将自动把改动与中文备注融写成连贯英文并全篇润色）。`
+      : `已按规则「${matchedRule.name}」生成草稿（本地规则模板）；${commitmentsChecked.length ? `已提示核对 ${commitmentsChecked.length} 条历史承诺` : "无历史冲突承诺"}，可直接修改后点「按修改重新生成」。`,
+    matchedRuleId: matchedRule.id,
+    matchedRuleName: matchedRule.name,
+    commitmentsChecked,
+    modelName: "rule-template-fallback"
+  };
+
+  const aiConfig = pickEnabledAiConfig(thread.teamId);
+  if (!aiConfig) return fallbackResult;
+
+  const recentMessages = messages.slice(-10);
+  const transcript = recentMessages
+    .map((m, idx) => {
+      const body = (m.bodyText || "").replace(/\s+/g, " ").trim().slice(0, 800);
+      return `#${idx + 1} [${directionTag(m.direction)}] (${m.sentAt || ""})${m.museRuleName ? ` [规则:${m.museRuleName}]` : ""}\nFrom: ${m.fromEmail}\nSubject: ${m.subject}\nBody: ${body}`;
+    })
+    .join("\n---\n");
+
+  const reviseSection = isReviseMode
+    ? `\n【★ 核心任务：按业务员修改重新生成整封邮件（最高优先级）】
+业务员刚刚在上一版草稿上直接做了修改（可能改了价格、数量、交期、贸易条款，或者在正文里直接插了一句中文修改意见）。
+请你务必：
+1. 仔细对比「上一版草稿」与「业务员修改后内容」，100% 严格保留业务员修改的所有数字、条款、增删要点和意图；
+2. 若业务员在草稿中夹杂了中文修改备注，请无缝翻译并融写成地道自然的商务英文，不要保留生硬的中文备注；
+3. 重新通顺整封邮件的上下文、逻辑与语气，并确保符合公司规则、不与历史承诺冲突。
+
+【上一版草稿】：
+${previousDraft.trim() || "（无）"}
+
+【业务员修改后内容】：
+${editedDraft.trim()}`
+    : "";
+
+  const prompt = `你是 NexFab（3D 打印耗材外贸工厂）的资深外贸业务经理，现在业务员 ${senderName} 已从 Muse 自动回复「人工接管」该客户，请严格按照命中规则${isReviseMode ? "并基于业务员的修改意见重新生成" : "起草"}一封可以直接发送的英文商务回复邮件。
+
+【命中回复规则】
+- 规则名称：${matchedRule.name}
+- 语气风格：${matchedRule.tone}
+- 必含要点：${matchedRule.requiredPoints}
+- 禁区红线：${matchedRule.forbiddenPoints}
+- 参考结构：
+${matchedRule.templateEn}
+
+【客户与会话上下文】
+- 客户公司：${thread.company || "未知"}
+- 客户联系人：${thread.customerName || "未知"} (${thread.customerEmail})
+- 我方发件人：${senderName} (${thread.mailbox})
+- 当前阶段：${thread.stageLabel || "沟通中"} / 意向等级：${thread.intentGrade || "未评级"}
+- Muse 历史已承诺/已报价事项（务必保持口径一致，绝不自相矛盾）：
+${commitmentsChecked.length ? commitmentsChecked.map((c, i) => `${i + 1}. ${c}`).join("\n") : "无"}
+${instruction.trim() ? `\n【业务员额外补充指令（最高优先级，请自然融入英文正文）】\n${instruction.trim()}` : ""}${reviseSection}
+
+【历史往来邮件】
+${transcript || "（暂无历史正文）"}
+
+请严格只输出一个合法 JSON 对象（不要 markdown 代码块，不要多余解释）：
+{
+  "subject": "英文邮件主题（保留 Re: 风格）",
+  "bodyText": "地道、简洁、可直接发送的英文商务回复正文（含称呼与 ${senderName} 署名；如有缺失具体数字用 [请填入: XXX] 标出）",
+  "zhSummary": "40~90字中文摘要，说明${isReviseMode ? "本次吸收了业务员哪些修改点、如何重新组织整封邮件" : "这封草稿的核心回应内容、遵循了哪些规则、如何与 Muse 历史承诺保持一致"}"
+}`;
+
+  try {
+    const res = await callAiModelResilient(aiConfig, prompt, 14_000, 38_000, 1400);
+    const parsed = extractJsonObject(res.content) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object") return fallbackResult;
+    const bodyText = String(parsed.bodyText || "").trim();
+    if (!bodyText) return fallbackResult;
+    return {
+      subject: String(parsed.subject || "").trim() || defaultSubject,
+      bodyText,
+      zhSummary: String(parsed.zhSummary || "").trim() || (isReviseMode
+        ? `已根据你的修改重新生成整封回复草稿，请核对后发送。`
+        : `已由 AI 按规则「${matchedRule.name}」生成回复草稿，请核对后发送。`),
+      matchedRuleId: matchedRule.id,
+      matchedRuleName: matchedRule.name,
+      commitmentsChecked,
+      modelName: res.model || aiConfig.model
+    };
+  } catch {
+    return fallbackResult;
   }
 }

@@ -328,6 +328,7 @@ export const viewLabels: Record<string, string> = {
   "quick-quote": "快速报价",
   "muse-mail": "邮件协同分析",
   "morning-brief": "经营简报",
+  "data-screen": "数据大屏",
   "followup-checklist": "待办清单",
   samples: "样品全生命周期管理",
   repurchase: "售后与复购窗口",

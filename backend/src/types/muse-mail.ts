@@ -77,10 +77,68 @@ export interface MuseMailMessage {
   createdAt: string;
 }
 
+export type MuseAccountPurpose = "prospecting" | "customer_reply" | "fulfillment" | "monitor_only";
+
+export interface MuseExternalAccount {
+  id: string;
+  name: string;
+  purpose: MuseAccountPurpose;
+  enabled: boolean;
+  webhookSecret: string;
+  mailboxes: string[];
+  defaultOwnerId: string;
+  defaultOwnerName: string;
+  autoCreateLead: boolean;
+  onlyLeadOnInbound: boolean;
+  autoAnalyzeOnNewMessage: boolean;
+  allowAutoReply: boolean;
+  notes: string;
+  lastActiveAt: string;
+  totalEvents: number;
+  lastRuleName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MuseReplyRuleCategory =
+  | "inquiry_quote"
+  | "sample_confirm"
+  | "price_objection"
+  | "pi_close"
+  | "gentle_followup"
+  | "custom";
+
+export interface MuseReplyRule {
+  id: string;
+  name: string;
+  category: MuseReplyRuleCategory;
+  enabled: boolean;
+  triggerKeywords: string[];
+  requiredPoints: string;
+  forbiddenPoints: string;
+  tone: string;
+  templateEn: string;
+  isBuiltin?: boolean;
+  updatedAt: string;
+}
+
+export interface MuseReplyDraftResult {
+  subject: string;
+  bodyText: string;
+  zhSummary: string;
+  matchedRuleId: string;
+  matchedRuleName: string;
+  commitmentsChecked: string[];
+  modelName: string;
+}
+
 export interface MuseWebhookConfig {
   webhookSecret: string;
   autoCreateLead: boolean;
   autoAnalyzeOnNewMessage: boolean;
+  autoDraftOnTakeover?: boolean;
   defaultTeamId: string;
+  accounts?: MuseExternalAccount[];
+  replyRules?: MuseReplyRule[];
   updatedAt: string;
 }

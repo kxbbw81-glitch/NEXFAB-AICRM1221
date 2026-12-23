@@ -114,6 +114,11 @@ export type {
   MuseMailDirection,
   MuseMailMessage,
   MuseMailThread,
+  MuseAccountPurpose,
+  MuseExternalAccount,
+  MuseReplyDraftResult,
+  MuseReplyRule,
+  MuseReplyRuleCategory,
   MuseTakeoverStatus,
   MuseThreadAiAnalysis,
   MuseWebhookConfig

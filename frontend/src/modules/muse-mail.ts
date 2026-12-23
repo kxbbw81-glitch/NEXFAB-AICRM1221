@@ -112,6 +112,63 @@ interface MuseMailOutboxItem {
 }
 
 type MailBoxViewTab = "all" | "inbox" | "sent" | "queue";
+type MuseAccountPurpose = "prospecting" | "customer_reply" | "fulfillment" | "monitor_only";
+
+interface MuseExternalAccount {
+  id: string;
+  name: string;
+  purpose: MuseAccountPurpose;
+  enabled: boolean;
+  webhookSecret: string;
+  mailboxes: string[];
+  autoCreateLead: boolean;
+  onlyLeadOnInbound: boolean;
+  autoAnalyzeOnNewMessage: boolean;
+  allowAutoReply: boolean;
+  notes: string;
+  lastActiveAt: string;
+  totalEvents: number;
+  lastRuleName: string;
+}
+
+interface MuseReplyRule {
+  id: string;
+  name: string;
+  category: string;
+  enabled: boolean;
+  triggerKeywords: string[];
+  requiredPoints: string;
+  forbiddenPoints: string;
+  tone: string;
+  templateEn: string;
+  isBuiltin?: boolean;
+}
+
+interface MuseReplyDraft {
+  subject: string;
+  bodyText: string;
+  zhSummary: string;
+  matchedRuleId: string;
+  matchedRuleName: string;
+  commitmentsChecked: string[];
+  modelName: string;
+}
+
+interface MuseWebhookConfigPayload {
+  webhookSecret: string;
+  autoCreateLead: boolean;
+  autoAnalyzeOnNewMessage: boolean;
+  autoDraftOnTakeover?: boolean;
+  accounts?: MuseExternalAccount[];
+  replyRules?: MuseReplyRule[];
+}
+
+const PURPOSE_META: Record<MuseAccountPurpose, { label: string; badgeCls: string; desc: string }> = {
+  prospecting: { label: "获客开发型", badgeCls: "ai", desc: "专跑冷开发信，仅客户回信时建线索并分析" },
+  customer_reply: { label: "客户回复型", badgeCls: "grade-A", desc: "全量收发同步 + 自动建线索 + AI复盘 + 防乱回刹车" },
+  fulfillment: { label: "样品/售后型", badgeCls: "grade-B", desc: "归档老客与样品跟进，不重复新建陌生线索" },
+  monitor_only: { label: "纯监听归档", badgeCls: "grade-C", desc: "仅同步存档白盒化，不建线索、禁止自动回复" }
+};
 
 let mmAutoPollTimer: number | null = null;
 
@@ -120,10 +177,16 @@ const mmState = {
   analyzing: false,
   translating: false,
   sendingReply: false,
+  generatingReply: false,
   syncingNow: false,
   isSupervisor: false,
   bilingualEnabled: {} as Record<string, boolean>,
   translationsByMsgId: {} as Record<string, { subjectZh: string; bodyZh: string; engine: string; alreadyChinese: boolean }>,
+  replyRules: [] as MuseReplyRule[],
+  autoDraftOnTakeover: true,
+  selectedRuleId: "auto",
+  draftInstruction: "",
+  draftByThread: {} as Record<string, MuseReplyDraft>,
   viewTab: "all" as MailBoxViewTab,
   stats: {
     totalThreads: 0,
@@ -359,112 +422,565 @@ async function fetchThreadDetail(threadId: string) {
   mmState.activeOutbox = data.outbox || [];
 }
 
-async function openMuseConfigModal() {
+async function fetchReplyRules() {
   try {
-    const { config } = await api<{
-      config: {
-        webhookSecret: string;
-        autoCreateLead: boolean;
-        autoAnalyzeOnNewMessage: boolean;
-      };
-    }>("/api/muse-mail/config");
+    const res = await api<{ rules: MuseReplyRule[]; autoDraftOnTakeover?: boolean }>("/api/muse-mail/reply-rules");
+    mmState.replyRules = Array.isArray(res.rules) ? res.rules : [];
+    mmState.autoDraftOnTakeover = res.autoDraftOnTakeover !== false;
+  } catch {
+    // ignore if unavailable
+  }
+}
+
+const lastGeneratedDraftByThread: Record<string, string> = {};
+
+async function generateReplyForActiveThread(options?: { forceFresh?: boolean; silent?: boolean }) {
+  const thread = mmState.activeThread;
+  if (!thread || mmState.generatingReply) return;
+  const tid = thread.id;
+  const currentBody = qs<HTMLTextAreaElement>("#mmNoteInput")?.value.trim() || mmState.draftByThread[tid]?.bodyText?.trim() || "";
+  const isRevise = !options?.forceFresh && Boolean(currentBody);
+  const previousDraft = lastGeneratedDraftByThread[tid] || "";
+
+  mmState.generatingReply = true;
+  renderPanelHtml();
+  try {
+    const res = await api<{ ok: boolean; draft: MuseReplyDraft }>(
+      `/api/muse-mail/threads/${encodeURIComponent(tid)}/generate-reply`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          isRevise
+            ? { ruleId: "auto", previousDraft, editedDraft: currentBody }
+            : { ruleId: "auto" }
+        )
+      }
+    );
+    if (res.draft) {
+      mmState.draftByThread[tid] = res.draft;
+      lastGeneratedDraftByThread[tid] = res.draft.bodyText || "";
+      if (!options?.silent) {
+        toast(isRevise ? "已按你的修改重新生成整封回复草稿" : `已按规则「${res.draft.matchedRuleName}」生成回复草稿`);
+      }
+    }
+  } catch (err) {
+    if (!options?.silent) {
+      toast(err instanceof Error ? err.message : "按规则生成回复失败");
+    }
+  } finally {
+    mmState.generatingReply = false;
+    renderPanelHtml();
+  }
+}
+
+async function openMuseConfigModal(initialTab: "accounts" | "rules" = "accounts") {
+  try {
+    const resp = await api<{ config: MuseWebhookConfigPayload }>("/api/muse-mail/config");
+    let currentConfig: MuseWebhookConfigPayload = resp.config;
+    let activeTab: "accounts" | "rules" = initialTab;
+    let selectedAccountId = "default";
+    let showAddAccountForm = false;
+    let showAddRuleForm = false;
+    let editingRuleId = "";
 
     const baseUrl = window.location.origin;
     const eventsUrl = `${baseUrl}/api/muse/events`;
-    const policyUrl = `${baseUrl}/api/muse/policy?customerEmail=buyer@example.com`;
-    const samplePayload = JSON.stringify(
-      {
-        mailbox: "sales@yourcompany.com",
-        direction: "outbound_muse",
-        externalMessageId: "msg_20261214_001",
-        customerEmail: "buyer@client.com",
-        customerName: "John Smith",
-        company: "Client Trading Ltd",
-        subject: "Re: PLA+ 1.75mm Inquiry",
-        bodyText: "Dear John, thanks for your inquiry...",
-        museRuleName: "标准询盘自动首响规则",
-        museDecision: "客户询问常规型号价格，自动回复参考价与样板政策",
-        sentAt: new Date().toISOString()
-      },
-      null,
-      2
-    );
 
-    const html = `
-      <div class="mm-config-modal">
-        <p style="margin:0;color:var(--muted,#64748b);">
-          在 Muse 外部 HTTP 规则里配置以下两个接口，即可把所有收发邮件实时白盒化同步到 CRM，并在回复前自动检查是否已被业务员人工接管。
-        </p>
-        <div>
-          <strong>1. Webhook 鉴权密钥（Header: <code>X-Muse-Token</code>）</strong>
-          <div class="mm-config-row" style="margin-top:6px;">
-            <input type="text" id="mmSecretInput" readonly value="${escapeHtml(config.webhookSecret)}" />
-            <button class="btn" type="button" id="mmCopySecret">复制密钥</button>
-            <button class="btn btn-ghost danger" type="button" id="mmRotateSecret">重置密钥</button>
+    const buildSnippet = (secret: string, sampleMailbox: string) => {
+      const policyUrl = `${baseUrl}/api/muse/policy?customerEmail=buyer@example.com${sampleMailbox ? `&mailbox=${encodeURIComponent(sampleMailbox)}` : ""}`;
+      const samplePayload = JSON.stringify(
+        {
+          mailbox: sampleMailbox || "sales@nexfab3d.com",
+          direction: "outbound_muse",
+          externalMessageId: "msg_20261222_001",
+          customerEmail: "buyer@client.com",
+          customerName: "John Smith",
+          company: "Client Trading Ltd",
+          subject: "Re: PLA+ 1.75mm Inquiry",
+          bodyText: "Dear John, thanks for your inquiry...",
+          museRuleName: "标准询盘自动首响规则",
+          sentAt: new Date().toISOString()
+        },
+        null,
+        2
+      );
+      return { policyUrl, samplePayload, secret };
+    };
+
+    const renderModalBody = (): string => {
+      const accounts = currentConfig.accounts || [];
+      const rules = currentConfig.replyRules || [];
+      const selectedAcc = accounts.find((a) => a.id === selectedAccountId) || null;
+      const activeSecret = selectedAcc ? selectedAcc.webhookSecret : currentConfig.webhookSecret;
+      const sampleMailbox = selectedAcc?.mailboxes?.[0] || "sales@nexfab3d.com";
+      const snippet = buildSnippet(activeSecret, sampleMailbox);
+
+      const accountsTabHtml = `
+        <div class="mm-cfg-section">
+          <div class="mm-cfg-bar">
+            <div>
+              <strong>已接入的 Muse 账号通道（共 ${accounts.length + 1} 个）</strong>
+              <div class="mm-cfg-hint">不同 Muse 账号按功能隔离密钥、邮箱白名单与自动建线索/AI分析策略，互不串号。</div>
+            </div>
+            <button class="btn btn-primary" type="button" id="mmToggleAddAccBtn">${showAddAccountForm ? "收起表单" : "+ 添加 Muse 账号"}</button>
+          </div>
+
+          ${showAddAccountForm ? `
+            <div class="mm-cfg-form" id="mmAddAccForm">
+              <div class="mm-cfg-form-grid">
+                <label>
+                  <span>账号名称 *</span>
+                  <input type="text" id="mmNewAccName" placeholder="如：Muse-欧美获客组 / Muse-主询盘回复" />
+                </label>
+                <label>
+                  <span>功能定位 *</span>
+                  <select id="mmNewAccPurpose">
+                    <option value="prospecting">获客开发型（冷开发信 · 仅客户回信才建线索）</option>
+                    <option value="customer_reply" selected>客户回复型（全量同步 + 自动建线索 + 防乱回）</option>
+                    <option value="fulfillment">样品/售后型（归档跟进 · 不重复建陌生线索）</option>
+                    <option value="monitor_only">纯监听归档（仅白盒存档 · 禁止自动回复）</option>
+                  </select>
+                </label>
+              </div>
+              <label style="display:grid;gap:4px;">
+                <span>绑定邮箱白名单（选填，多个用逗号或换行分隔；留空表示不限制邮箱）</span>
+                <textarea id="mmNewAccMailboxes" rows="2" placeholder="例如：xuwei@nexfab3d.com, liqinsu@nexfab3d.com"></textarea>
+              </label>
+              <div class="mm-config-row">
+                <label class="mm-chk"><input type="checkbox" id="mmNewAccAutoLead" checked /><span>自动建线索</span></label>
+                <label class="mm-chk"><input type="checkbox" id="mmNewAccOnlyInbound" /><span>仅客户回信时建线索</span></label>
+                <label class="mm-chk"><input type="checkbox" id="mmNewAccAutoAi" checked /><span>自动触发 AI 分析</span></label>
+                <label class="mm-chk"><input type="checkbox" id="mmNewAccAllowReply" checked /><span>允许自动回复</span></label>
+              </div>
+              <div class="mm-config-row" style="justify-content:space-between;">
+                <input type="text" id="mmNewAccNotes" placeholder="备注说明（选填，如：负责德国/美国区冷开发）" style="flex:1;min-width:200px;" />
+                <button class="btn btn-primary" type="button" id="mmCreateAccSubmit">确认添加并生成密钥</button>
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="mm-acc-list">
+            <div class="mm-acc-card ${selectedAccountId === "default" ? "is-selected" : ""}" data-select-acc="default">
+              <div class="mm-acc-top">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <b>默认主通道（全局兼容）</b>
+                  <span class="mm-badge grade-A">系统默认</span>
+                  <span class="mm-badge grade-B">启用中</span>
+                </div>
+                <small style="color:var(--muted,#64748b);">兼容现有 15 邮箱同步脚本</small>
+              </div>
+              <div class="mm-acc-meta">
+                <span>邮箱范围：全部邮箱</span>
+                <span>自动建线索：${currentConfig.autoCreateLead ? "开" : "关"}</span>
+                <span>自动 AI 复盘：${currentConfig.autoAnalyzeOnNewMessage ? "开" : "关"}</span>
+              </div>
+            </div>
+
+            ${accounts.map((acc) => {
+              const pm = PURPOSE_META[acc.purpose] || PURPOSE_META.customer_reply;
+              return `
+                <div class="mm-acc-card ${selectedAccountId === acc.id ? "is-selected" : ""}" data-select-acc="${escapeHtml(acc.id)}">
+                  <div class="mm-acc-top">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <b>${escapeHtml(acc.name)}</b>
+                      <span class="mm-badge ${pm.badgeCls}">${escapeHtml(pm.label)}</span>
+                      <span class="mm-badge ${acc.enabled ? "grade-A" : "paused"}">${acc.enabled ? "启用中" : "已停用"}</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <button class="btn nf-xs-btn" type="button" data-toggle-acc="${escapeHtml(acc.id)}" data-next-enabled="${acc.enabled ? "0" : "1"}">${acc.enabled ? "停用" : "启用"}</button>
+                      <button class="btn btn-ghost danger nf-xs-btn" type="button" data-del-acc="${escapeHtml(acc.id)}">删除</button>
+                    </div>
+                  </div>
+                  <div class="mm-acc-meta">
+                    <span>邮箱范围：${acc.mailboxes.length ? escapeHtml(acc.mailboxes.join(", ")) : "全部邮箱"}</span>
+                    <span>累计推送：${acc.totalEvents || 0} 条</span>
+                    <span>最近活跃：${acc.lastActiveAt ? escapeHtml(fmtTime(acc.lastActiveAt)) : "尚未推送"}</span>
+                  </div>
+                  ${acc.notes ? `<div class="mm-cfg-hint" style="margin-top:4px;">备注：${escapeHtml(acc.notes)}</div>` : ""}
+                </div>
+              `;
+            }).join("")}
           </div>
         </div>
-        <div>
-          <strong>2. 自动化开关</strong>
+
+        <div class="mm-cfg-section">
+          <strong>当前选中账号：${escapeHtml(selectedAcc ? selectedAcc.name : "默认主通道（全局兼容）")} — 专属接入信息</strong>
           <div class="mm-config-row" style="margin-top:6px;">
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-              <input type="checkbox" id="mmAutoLead" ${config.autoCreateLead ? "checked" : ""} />
-              <span>收到陌生询盘自动新建 CRM 线索</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-              <input type="checkbox" id="mmAutoAnalyze" ${config.autoAnalyzeOnNewMessage ? "checked" : ""} />
-              <span>每收到/发出新邮件自动触发多封往来 AI 客户分析</span>
-            </label>
-            <button class="btn btn-primary" type="button" id="mmSaveConfig">保存开关</button>
+            <input type="text" id="mmSecretInput" readonly value="${escapeHtml(activeSecret)}" />
+            <button class="btn" type="button" id="mmCopySecret">复制 X-Muse-Token</button>
+            <button class="btn btn-ghost danger" type="button" id="mmRotateSecret">重置此账号密钥</button>
           </div>
+          ${!selectedAcc ? `
+            <div class="mm-config-row" style="margin-top:8px;">
+              <label class="mm-chk"><input type="checkbox" id="mmAutoLead" ${currentConfig.autoCreateLead ? "checked" : ""} /><span>默认通道：收到陌生询盘自动新建线索</span></label>
+              <label class="mm-chk"><input type="checkbox" id="mmAutoAnalyze" ${currentConfig.autoAnalyzeOnNewMessage ? "checked" : ""} /><span>默认通道：自动触发 AI 客户分析</span></label>
+              <button class="btn btn-primary nf-xs-btn" type="button" id="mmSaveConfig">保存默认开关</button>
+            </div>
+          ` : `
+            <div class="mm-config-row" style="margin-top:8px;">
+              <label class="mm-chk"><input type="checkbox" id="mmSelAccAutoLead" ${selectedAcc.autoCreateLead ? "checked" : ""} /><span>自动建线索</span></label>
+              <label class="mm-chk"><input type="checkbox" id="mmSelAccOnlyInbound" ${selectedAcc.onlyLeadOnInbound ? "checked" : ""} /><span>仅客户回信建线索</span></label>
+              <label class="mm-chk"><input type="checkbox" id="mmSelAccAutoAi" ${selectedAcc.autoAnalyzeOnNewMessage ? "checked" : ""} /><span>自动 AI 复盘</span></label>
+              <label class="mm-chk"><input type="checkbox" id="mmSelAccAllowReply" ${selectedAcc.allowAutoReply ? "checked" : ""} /><span>允许自动回复</span></label>
+              <button class="btn btn-primary nf-xs-btn" type="button" id="mmSaveSelAccFlags">保存此账号策略</button>
+            </div>
+          `}
         </div>
-        <div>
-          <strong>3. Muse 上报收信 / 回信接口（POST）</strong>
+
+        <div class="mm-cfg-section">
+          <strong>Muse 上报收信 / 回信接口（POST）</strong>
           <pre>POST ${escapeHtml(eventsUrl)}
-Header: X-Muse-Token: ${escapeHtml(config.webhookSecret)}
+Header: X-Muse-Token: ${escapeHtml(snippet.secret)}
 Header: Content-Type: application/json
 
-${escapeHtml(samplePayload)}</pre>
-          <small style="color:var(--muted,#64748b);">提示：<code>direction</code> 填 <code>inbound</code>（客户来信）、<code>outbound_muse</code>（Muse 自动回）或 <code>outbound_human</code>（人工回）；也支持传 <code>{ "events": [ ... ] }</code> 批量上报。</small>
+${escapeHtml(snippet.samplePayload)}</pre>
+          <strong style="display:block;margin-top:8px;">Muse 回信前「防乱回刹车」查询接口（GET）</strong>
+          <pre>GET ${escapeHtml(snippet.policyUrl)}
+Header: X-Muse-Token: ${escapeHtml(snippet.secret)}</pre>
         </div>
-        <div>
-          <strong>4. Muse 回信前「防乱回刹车」查询接口（GET）</strong>
-          <pre>GET ${escapeHtml(policyUrl)}
-Header: X-Muse-Token: ${escapeHtml(config.webhookSecret)}
+      `;
 
-// 返回示例：
-{ "ok": true, "allowAutoReply": false, "takeoverStatus": "human_takeover", "customerContext": { ... } }</pre>
+      const editingRule = editingRuleId ? rules.find((r) => r.id === editingRuleId) || null : null;
+      const rulesTabHtml = `
+        <div class="mm-cfg-section">
+          <div class="mm-cfg-bar">
+            <label class="mm-chk" style="font-weight:600;">
+              <input type="checkbox" id="mmAutoDraftOnTakeover" ${currentConfig.autoDraftOnTakeover !== false ? "checked" : ""} />
+              <span>点击「一键人工接管」时，自动按命中规则生成英文回复草稿（填入回复框，人工确认后再发）</span>
+            </label>
+            <button class="btn btn-primary" type="button" id="mmToggleAddRuleBtn">${showAddRuleForm ? "收起规则表单" : "+ 添加回复规则"}</button>
+          </div>
+
+          ${(showAddRuleForm || editingRule) ? `
+            <div class="mm-cfg-form" id="mmRuleForm">
+              <div class="mm-cfg-form-grid">
+                <label>
+                  <span>规则名称 *</span>
+                  <input type="text" id="mmRuleName" value="${escapeHtml(editingRule?.name || "")}" placeholder="如：大客户 OEM 定制报价回复" />
+                </label>
+                <label>
+                  <span>触发关键词（逗号分隔，用于自动匹配客户来信）</span>
+                  <input type="text" id="mmRuleKeywords" value="${escapeHtml((editingRule?.triggerKeywords || []).join(", "))}" placeholder="如：oem, custom box, logo, private label" />
+                </label>
+              </div>
+              <label style="display:grid;gap:4px;">
+                <span>必含要点 / SOP 规则</span>
+                <textarea id="mmRuleRequired" rows="2" placeholder="如：明确 OEM 起订量 1000 卷、7 天有效期、T/T 30% 定金...">${escapeHtml(editingRule?.requiredPoints || "")}</textarea>
+              </label>
+              <div class="mm-cfg-form-grid">
+                <label>
+                  <span>禁区红线</span>
+                  <input type="text" id="mmRuleForbidden" value="${escapeHtml(editingRule?.forbiddenPoints || "严禁主动提 PayPal；严禁与 Muse 历史承诺矛盾")}" />
+                </label>
+                <label>
+                  <span>语气风格</span>
+                  <input type="text" id="mmRuleTone" value="${escapeHtml(editingRule?.tone || "专业务实、外贸厂家直接口吻")}" />
+                </label>
+              </div>
+              <label style="display:grid;gap:4px;">
+                <span>英文参考骨架（支持变量 {{customerName}}、{{company}}、{{senderName}}；AI 不可用时作兜底模板）</span>
+                <textarea id="mmRuleTemplate" rows="5" placeholder="Hi {{customerName}},&#10;&#10;Thank you for your email...">${escapeHtml(editingRule?.templateEn || "")}</textarea>
+              </label>
+              <div class="mm-config-row" style="justify-content:flex-end;">
+                <button class="btn" type="button" id="mmCancelRuleBtn">取消</button>
+                <button class="btn btn-primary" type="button" id="mmSaveRuleSubmit">${editingRule ? "保存修改" : "确认新增规则"}</button>
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="mm-acc-list">
+            ${rules.map((r) => `
+              <div class="mm-acc-card">
+                <div class="mm-acc-top">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <b>${escapeHtml(r.name)}</b>
+                    <span class="mm-badge ${r.enabled ? "grade-A" : "paused"}">${r.enabled ? "已启用" : "已停用"}</span>
+                    ${r.isBuiltin ? `<span class="mm-badge grade-B">SOP 内置</span>` : `<span class="mm-badge ai">自定义</span>`}
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <button class="btn nf-xs-btn" type="button" data-edit-rule="${escapeHtml(r.id)}">编辑</button>
+                    <button class="btn nf-xs-btn" type="button" data-toggle-rule="${escapeHtml(r.id)}" data-next-enabled="${r.enabled ? "0" : "1"}">${r.enabled ? "停用" : "启用"}</button>
+                    ${!r.isBuiltin ? `<button class="btn btn-ghost danger nf-xs-btn" type="button" data-del-rule="${escapeHtml(r.id)}">删除</button>` : ""}
+                  </div>
+                </div>
+                <div class="mm-cfg-hint" style="margin-top:4px;"><b>关键词：</b>${escapeHtml((r.triggerKeywords || []).join(" / ") || "手动选择")}</div>
+                <div class="mm-cfg-hint"><b>必含要点：</b>${escapeHtml(r.requiredPoints || "—")}</div>
+                <div class="mm-cfg-hint"><b>禁区红线：</b>${escapeHtml(r.forbiddenPoints || "—")}</div>
+              </div>
+            `).join("")}
+          </div>
         </div>
-      </div>
-    `;
+      `;
 
-    openModal(
-      "Muse 外部 HTTP API 接入配置",
-      html,
-      `<button class="btn" type="button" data-close-modal>关闭</button>`
-    );
+      return `
+        <div class="mm-config-modal" id="mmConfigModalRoot">
+          <div class="mm-cfg-tabs">
+            <button class="mm-cfg-tab ${activeTab === "accounts" ? "is-active" : ""}" type="button" data-cfg-tab="accounts">1. Muse 多账号接入 (${accounts.length + 1})</button>
+            <button class="mm-cfg-tab ${activeTab === "rules" ? "is-active" : ""}" type="button" data-cfg-tab="rules">2. 人工接管回复规则 (${rules.length})</button>
+          </div>
+          ${activeTab === "accounts" ? accountsTabHtml : rulesTabHtml}
+        </div>
+      `;
+    };
 
-    qs<HTMLButtonElement>("#mmCopySecret")?.addEventListener("click", async () => {
-      const val = qs<HTMLInputElement>("#mmSecretInput")?.value || "";
-      await navigator.clipboard.writeText(val);
-      toast("已复制 X-Muse-Token 密钥");
-    });
+    const mountAndBind = () => {
+      const container = qs<HTMLElement>("#mmConfigModalRoot")?.parentElement;
+      if (container) {
+        container.innerHTML = renderModalBody();
+      } else {
+        openModal(
+          "Muse 外部 HTTP API 多账号接入与回复规则",
+          renderModalBody(),
+          `<button class="btn" type="button" data-close-modal>关闭</button>`
+        );
+      }
 
-    qs<HTMLButtonElement>("#mmRotateSecret")?.addEventListener("click", async () => {
-      const res = await api<{ config: { webhookSecret: string } }>("/api/muse-mail/config/rotate-token", { method: "POST" });
-      const inp = qs<HTMLInputElement>("#mmSecretInput");
-      if (inp) inp.value = res.config.webhookSecret;
-      toast("已生成新密钥，请同步更新 Muse 侧配置");
-    });
+      const root = qs<HTMLElement>("#mmConfigModalRoot");
+      if (!root) return;
 
-    qs<HTMLButtonElement>("#mmSaveConfig")?.addEventListener("click", async () => {
-      const autoCreateLead = Boolean(qs<HTMLInputElement>("#mmAutoLead")?.checked);
-      const autoAnalyzeOnNewMessage = Boolean(qs<HTMLInputElement>("#mmAutoAnalyze")?.checked);
-      await api("/api/muse-mail/config", {
-        method: "PUT",
-        body: JSON.stringify({ autoCreateLead, autoAnalyzeOnNewMessage })
+      root.querySelectorAll<HTMLButtonElement>("[data-cfg-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeTab = (btn.dataset.cfgTab === "rules" ? "rules" : "accounts");
+          mountAndBind();
+        });
       });
-      toast("Muse 自动化配置已保存");
-    });
+
+      root.querySelector<HTMLButtonElement>("#mmToggleAddAccBtn")?.addEventListener("click", () => {
+        showAddAccountForm = !showAddAccountForm;
+        mountAndBind();
+      });
+
+      root.querySelector<HTMLSelectElement>("#mmNewAccPurpose")?.addEventListener("change", (e) => {
+        const val = (e.target as HTMLSelectElement).value as MuseAccountPurpose;
+        const autoLead = root.querySelector<HTMLInputElement>("#mmNewAccAutoLead");
+        const onlyIn = root.querySelector<HTMLInputElement>("#mmNewAccOnlyInbound");
+        const autoAi = root.querySelector<HTMLInputElement>("#mmNewAccAutoAi");
+        const allowReply = root.querySelector<HTMLInputElement>("#mmNewAccAllowReply");
+        if (val === "prospecting") {
+          if (autoLead) autoLead.checked = true;
+          if (onlyIn) onlyIn.checked = true;
+          if (autoAi) autoAi.checked = true;
+          if (allowReply) allowReply.checked = true;
+        } else if (val === "fulfillment") {
+          if (autoLead) autoLead.checked = false;
+          if (onlyIn) onlyIn.checked = true;
+          if (autoAi) autoAi.checked = true;
+          if (allowReply) allowReply.checked = true;
+        } else if (val === "monitor_only") {
+          if (autoLead) autoLead.checked = false;
+          if (onlyIn) onlyIn.checked = true;
+          if (autoAi) autoAi.checked = false;
+          if (allowReply) allowReply.checked = false;
+        } else {
+          if (autoLead) autoLead.checked = true;
+          if (onlyIn) onlyIn.checked = false;
+          if (autoAi) autoAi.checked = true;
+          if (allowReply) allowReply.checked = true;
+        }
+      });
+
+      root.querySelector<HTMLButtonElement>("#mmCreateAccSubmit")?.addEventListener("click", async () => {
+        const name = root.querySelector<HTMLInputElement>("#mmNewAccName")?.value.trim() || "";
+        if (!name) { toast("请填写 Muse 账号名称"); return; }
+        const purpose = root.querySelector<HTMLSelectElement>("#mmNewAccPurpose")?.value || "customer_reply";
+        const mailboxes = root.querySelector<HTMLTextAreaElement>("#mmNewAccMailboxes")?.value || "";
+        const notes = root.querySelector<HTMLInputElement>("#mmNewAccNotes")?.value.trim() || "";
+        const autoCreateLead = Boolean(root.querySelector<HTMLInputElement>("#mmNewAccAutoLead")?.checked);
+        const onlyLeadOnInbound = Boolean(root.querySelector<HTMLInputElement>("#mmNewAccOnlyInbound")?.checked);
+        const autoAnalyzeOnNewMessage = Boolean(root.querySelector<HTMLInputElement>("#mmNewAccAutoAi")?.checked);
+        const allowAutoReply = Boolean(root.querySelector<HTMLInputElement>("#mmNewAccAllowReply")?.checked);
+        try {
+          const res = await api<{ account: MuseExternalAccount; config: MuseWebhookConfigPayload }>("/api/muse-mail/accounts", {
+            method: "POST",
+            body: JSON.stringify({ name, purpose, mailboxes, notes, autoCreateLead, onlyLeadOnInbound, autoAnalyzeOnNewMessage, allowAutoReply })
+          });
+          currentConfig = res.config;
+          selectedAccountId = res.account.id;
+          showAddAccountForm = false;
+          toast(`已添加 Muse 账号「${res.account.name}」并生成独立密钥`);
+          mountAndBind();
+        } catch (err) {
+          toast(err instanceof Error ? err.message : "添加账号失败");
+        }
+      });
+
+      root.querySelectorAll<HTMLElement>("[data-select-acc]").forEach((card) => {
+        card.addEventListener("click", (e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          selectedAccountId = card.dataset.selectAcc || "default";
+          mountAndBind();
+        });
+      });
+
+      root.querySelectorAll<HTMLButtonElement>("[data-toggle-acc]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.toggleAcc || "";
+          const enabled = btn.dataset.nextEnabled === "1";
+          const res = await api<{ config: MuseWebhookConfigPayload }>(`/api/muse-mail/accounts/${encodeURIComponent(id)}`, {
+            method: "PUT",
+            body: JSON.stringify({ enabled })
+          });
+          currentConfig = res.config;
+          toast(enabled ? "账号已启用" : "账号已停用");
+          mountAndBind();
+        });
+      });
+
+      root.querySelectorAll<HTMLButtonElement>("[data-del-acc]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.delAcc || "";
+          const res = await api<{ config: MuseWebhookConfigPayload }>(`/api/muse-mail/accounts/${encodeURIComponent(id)}`, { method: "DELETE" });
+          currentConfig = res.config;
+          if (selectedAccountId === id) selectedAccountId = "default";
+          toast("已删除该 Muse 账号");
+          mountAndBind();
+        });
+      });
+
+      root.querySelector<HTMLButtonElement>("#mmCopySecret")?.addEventListener("click", async () => {
+        const val = root.querySelector<HTMLInputElement>("#mmSecretInput")?.value || "";
+        await navigator.clipboard.writeText(val);
+        toast("已复制 X-Muse-Token 密钥");
+      });
+
+      root.querySelector<HTMLButtonElement>("#mmRotateSecret")?.addEventListener("click", async () => {
+        if (selectedAccountId === "default") {
+          const res = await api<{ config: MuseWebhookConfigPayload }>("/api/muse-mail/config/rotate-token", { method: "POST" });
+          currentConfig = res.config;
+        } else {
+          const res = await api<{ config: MuseWebhookConfigPayload }>(`/api/muse-mail/accounts/${encodeURIComponent(selectedAccountId)}/rotate-token`, { method: "POST" });
+          currentConfig = res.config;
+        }
+        toast("已重置密钥，请同步更新对应 Muse 侧配置");
+        mountAndBind();
+      });
+
+      root.querySelector<HTMLButtonElement>("#mmSaveConfig")?.addEventListener("click", async () => {
+        const autoCreateLead = Boolean(root.querySelector<HTMLInputElement>("#mmAutoLead")?.checked);
+        const autoAnalyzeOnNewMessage = Boolean(root.querySelector<HTMLInputElement>("#mmAutoAnalyze")?.checked);
+        const res = await api<{ config: MuseWebhookConfigPayload }>("/api/muse-mail/config", {
+          method: "PUT",
+          body: JSON.stringify({ autoCreateLead, autoAnalyzeOnNewMessage })
+        });
+        currentConfig = res.config;
+        toast("默认主通道开关已保存");
+      });
+
+      root.querySelector<HTMLButtonElement>("#mmSaveSelAccFlags")?.addEventListener("click", async () => {
+        if (selectedAccountId === "default") return;
+        const autoCreateLead = Boolean(root.querySelector<HTMLInputElement>("#mmSelAccAutoLead")?.checked);
+        const onlyLeadOnInbound = Boolean(root.querySelector<HTMLInputElement>("#mmSelAccOnlyInbound")?.checked);
+        const autoAnalyzeOnNewMessage = Boolean(root.querySelector<HTMLInputElement>("#mmSelAccAutoAi")?.checked);
+        const allowAutoReply = Boolean(root.querySelector<HTMLInputElement>("#mmSelAccAllowReply")?.checked);
+        const res = await api<{ config: MuseWebhookConfigPayload }>(`/api/muse-mail/accounts/${encodeURIComponent(selectedAccountId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ autoCreateLead, onlyLeadOnInbound, autoAnalyzeOnNewMessage, allowAutoReply })
+        });
+        currentConfig = res.config;
+        toast("账号策略已保存");
+        mountAndBind();
+      });
+
+      // Tab 2: 回复规则管理事件
+      root.querySelector<HTMLInputElement>("#mmAutoDraftOnTakeover")?.addEventListener("change", async (e) => {
+        const autoDraftOnTakeover = Boolean((e.target as HTMLInputElement).checked);
+        const res = await api<{ config: MuseWebhookConfigPayload }>("/api/muse-mail/config", {
+          method: "PUT",
+          body: JSON.stringify({ autoDraftOnTakeover })
+        });
+        currentConfig = res.config;
+        mmState.autoDraftOnTakeover = autoDraftOnTakeover;
+        toast(autoDraftOnTakeover ? "已开启：人工接管时自动生成回复草稿" : "已关闭：人工接管时不自动生成草稿");
+      });
+
+      root.querySelector<HTMLButtonElement>("#mmToggleAddRuleBtn")?.addEventListener("click", () => {
+        editingRuleId = "";
+        showAddRuleForm = !showAddRuleForm;
+        mountAndBind();
+      });
+
+      root.querySelector<HTMLButtonElement>("#mmCancelRuleBtn")?.addEventListener("click", () => {
+        editingRuleId = "";
+        showAddRuleForm = false;
+        mountAndBind();
+      });
+
+      root.querySelector<HTMLButtonElement>("#mmSaveRuleSubmit")?.addEventListener("click", async () => {
+        const name = root.querySelector<HTMLInputElement>("#mmRuleName")?.value.trim() || "";
+        if (!name) { toast("请填写规则名称"); return; }
+        const payload = {
+          name,
+          triggerKeywords: root.querySelector<HTMLInputElement>("#mmRuleKeywords")?.value || "",
+          requiredPoints: root.querySelector<HTMLTextAreaElement>("#mmRuleRequired")?.value || "",
+          forbiddenPoints: root.querySelector<HTMLInputElement>("#mmRuleForbidden")?.value || "",
+          tone: root.querySelector<HTMLInputElement>("#mmRuleTone")?.value || "",
+          templateEn: root.querySelector<HTMLTextAreaElement>("#mmRuleTemplate")?.value || ""
+        };
+        try {
+          if (editingRuleId) {
+            const res = await api<{ rules: MuseReplyRule[] }>(`/api/muse-mail/reply-rules/${encodeURIComponent(editingRuleId)}`, {
+              method: "PUT",
+              body: JSON.stringify(payload)
+            });
+            currentConfig = { ...currentConfig, replyRules: res.rules };
+            mmState.replyRules = res.rules;
+            toast("回复规则已更新");
+          } else {
+            const res = await api<{ rules: MuseReplyRule[] }>("/api/muse-mail/reply-rules", {
+              method: "POST",
+              body: JSON.stringify(payload)
+            });
+            currentConfig = { ...currentConfig, replyRules: res.rules };
+            mmState.replyRules = res.rules;
+            toast("已新增回复规则");
+          }
+          editingRuleId = "";
+          showAddRuleForm = false;
+          mountAndBind();
+          renderPanelHtml();
+        } catch (err) {
+          toast(err instanceof Error ? err.message : "保存规则失败");
+        }
+      });
+
+      root.querySelectorAll<HTMLButtonElement>("[data-edit-rule]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          editingRuleId = btn.dataset.editRule || "";
+          showAddRuleForm = false;
+          mountAndBind();
+        });
+      });
+
+      root.querySelectorAll<HTMLButtonElement>("[data-toggle-rule]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.toggleRule || "";
+          const enabled = btn.dataset.nextEnabled === "1";
+          const res = await api<{ rules: MuseReplyRule[] }>(`/api/muse-mail/reply-rules/${encodeURIComponent(id)}`, {
+            method: "PUT",
+            body: JSON.stringify({ enabled })
+          });
+          currentConfig = { ...currentConfig, replyRules: res.rules };
+          mmState.replyRules = res.rules;
+          toast(enabled ? "规则已启用" : "规则已停用");
+          mountAndBind();
+          renderPanelHtml();
+        });
+      });
+
+      root.querySelectorAll<HTMLButtonElement>("[data-del-rule]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.delRule || "";
+          const res = await api<{ rules: MuseReplyRule[] }>(`/api/muse-mail/reply-rules/${encodeURIComponent(id)}`, { method: "DELETE" });
+          currentConfig = { ...currentConfig, replyRules: res.rules };
+          mmState.replyRules = res.rules;
+          toast("已删除该回复规则");
+          mountAndBind();
+          renderPanelHtml();
+        });
+      });
+    };
+
+    mountAndBind();
   } catch (err) {
     toast(err instanceof Error ? err.message : "加载 Muse 接入配置失败");
   }
@@ -733,11 +1249,36 @@ function renderPanelHtml() {
                   }).join("")}
                 </div>
               ` : ""}
-              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                <input type="text" id="mmReplySubject" style="flex:1;min-width:220px;height:32px;font-size:12px;" placeholder="邮件主题" value="${escapeHtml(activeThread.subjectLatest.startsWith("Re:") ? activeThread.subjectLatest : `Re: ${activeThread.subjectLatest}`)}" />
-                <span style="font-size:11.5px;color:var(--muted,#64748b);">发件箱：<strong>${escapeHtml(activeThread.mailbox || "—")}</strong></span>
-              </div>
-              <textarea id="mmNoteInput" placeholder="输入回复给客户的邮件正文（点击「立即发送邮件」将通过 Hostinger 自动发给客户并切换为人工接管）..."></textarea>
+              ${(() => {
+                const activeDraft = mmState.draftByThread[activeThread.id] || null;
+                const hasText = Boolean(activeDraft?.bodyText?.trim());
+                const defaultSubj = activeDraft?.subject || (activeThread.subjectLatest.startsWith("Re:") ? activeThread.subjectLatest : `Re: ${activeThread.subjectLatest}`);
+                return `
+                  <div class="mm-draft-bar">
+                    <button class="btn ${hasText ? "mm-btn-active" : ""}" type="button" id="mmGenReplyBtn" ${mmState.generatingReply ? "disabled" : ""}>
+                      ${mmState.generatingReply ? "正在重新生成..." : (hasText ? "✨ 按修改重新生成" : "✨ 按规则生成草稿")}
+                    </button>
+                    <small style="color:var(--muted,#64748b);flex:1;min-width:180px;">
+                      ${hasText ? "直接在下方改价格/数量或插一句中文备注，改完点左侧按钮按你的修改整篇重写" : "自动结合历史往来、Muse 承诺与公司规则生成 1 份回复草稿"}
+                    </small>
+                    ${hasText ? `<button class="btn nf-xs-btn" type="button" id="mmClearDraftBtn">清空</button>` : ""}
+                  </div>
+                  ${activeDraft?.zhSummary ? `
+                    <div class="mm-draft-summary">
+                      <div>
+                        <b>已命中规则：${escapeHtml(activeDraft.matchedRuleName || "智能匹配")}</b>
+                        <span class="mm-badge grade-B" style="margin-left:6px;">${escapeHtml(activeDraft.modelName || "规则引擎")}</span>
+                        <p style="margin:3px 0 0;">${escapeHtml(activeDraft.zhSummary)}</p>
+                      </div>
+                    </div>
+                  ` : ""}
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <input type="text" id="mmReplySubject" style="flex:1;min-width:220px;height:32px;font-size:12px;" placeholder="邮件主题" value="${escapeHtml(defaultSubj)}" />
+                    <span style="font-size:11.5px;color:var(--muted,#64748b);">发件箱：<strong>${escapeHtml(activeThread.mailbox || "—")}</strong></span>
+                  </div>
+                  <textarea id="mmNoteInput" placeholder="输入回复给客户的邮件正文（人工接管后会自动按规则生成 1 份草稿；直接修改其中内容或插入中文备注后，点「按修改重新生成」即可整篇重写）...">${escapeHtml(activeDraft?.bodyText || "")}</textarea>
+                `;
+              })()}
               <div class="mm-composer-foot">
                 <small style="color:var(--muted,#64748b);">状态：${escapeHtml(activeThread.takeoverReason || (activeThread.takeoverStatus === "ai_active" ? "自动同步中" : "已人工接管"))}</small>
                 <div class="mm-actions">
@@ -1003,15 +1544,56 @@ function bindMuseEvents() {
     }
   });
 
+  qs<HTMLButtonElement>("#mmGenReplyBtn")?.addEventListener("click", () => {
+    void generateReplyForActiveThread({ forceFresh: false });
+  });
+
+  qs<HTMLTextAreaElement>("#mmNoteInput")?.addEventListener("input", (e) => {
+    if (!mmState.activeThread) return;
+    const tid = mmState.activeThread.id;
+    const val = (e.target as HTMLTextAreaElement).value;
+    const prev = mmState.draftByThread[tid];
+    mmState.draftByThread[tid] = {
+      subject: prev?.subject || qs<HTMLInputElement>("#mmReplySubject")?.value || "",
+      bodyText: val,
+      zhSummary: prev?.zhSummary || "",
+      matchedRuleId: prev?.matchedRuleId || "",
+      matchedRuleName: prev?.matchedRuleName || "",
+      commitmentsChecked: prev?.commitmentsChecked || [],
+      modelName: prev?.modelName || ""
+    };
+    const btn = qs<HTMLButtonElement>("#mmGenReplyBtn");
+    if (btn && !mmState.generatingReply) {
+      btn.textContent = val.trim() ? "✨ 按修改重新生成" : "✨ 按规则生成草稿";
+      btn.classList.toggle("mm-btn-active", Boolean(val.trim()));
+    }
+  });
+
+  qs<HTMLButtonElement>("#mmClearDraftBtn")?.addEventListener("click", () => {
+    if (!mmState.activeThread) return;
+    delete mmState.draftByThread[mmState.activeThread.id];
+    delete lastGeneratedDraftByThread[mmState.activeThread.id];
+    renderPanelHtml();
+  });
+
   qs<HTMLButtonElement>("#mmTakeoverBtn")?.addEventListener("click", async () => {
     if (!mmState.activeThread) return;
-    const res = await api<{ thread: MuseMailThread }>(`/api/muse-mail/threads/${encodeURIComponent(mmState.activeThread.id)}/takeover`, {
+    const tid = mmState.activeThread.id;
+    const res = await api<{ thread: MuseMailThread }>(`/api/muse-mail/threads/${encodeURIComponent(tid)}/takeover`, {
       method: "PATCH",
       body: JSON.stringify({ status: "human_takeover" })
     });
     mmState.activeThread = res.thread;
-    toast("已切换为人工接管，Muse 查询策略时将自动刹车");
-    await renderMuseMail();
+    const idx = mmState.threads.findIndex((t) => t.id === res.thread.id);
+    if (idx >= 0) mmState.threads[idx] = res.thread;
+    const existingText = qs<HTMLTextAreaElement>("#mmNoteInput")?.value.trim() || "";
+    if (mmState.autoDraftOnTakeover && !existingText && !mmState.draftByThread[tid]) {
+      toast("已切换为人工接管，正在按规则自动生成回复草稿...");
+      await generateReplyForActiveThread({ forceFresh: true, silent: false });
+    } else {
+      toast("已切换为人工接管，Muse 查询策略时将自动刹车");
+      renderPanelHtml();
+    }
   });
 
   qs<HTMLButtonElement>("#mmResumeAiBtn")?.addEventListener("click", async () => {
@@ -1065,6 +1647,8 @@ function bindMuseEvents() {
       mmState.activeThread = res.thread;
       mmState.activeMessages = res.messages;
       mmState.activeOutbox = res.outbox || [];
+      delete mmState.draftByThread[res.thread.id];
+      mmState.draftInstruction = "";
       toast(res.isSubstitute
         ? `已代 ${res.ownerName || "同事"} 发起回复并记录后台代回审计，约 20 秒内投递`
         : "已加入 Hostinger 发信队列，约 20 秒内自动投递给客户");
@@ -1107,7 +1691,7 @@ function ensureMuseAutoPoll() {
       return;
     }
     try {
-      await fetchOverview();
+      await Promise.all([fetchOverview(), fetchReplyRules()]);
       if (mmState.viewTab === "sent" || mmState.viewTab === "queue") {
         await fetchOutboxAndSent();
       }
@@ -1120,7 +1704,7 @@ function ensureMuseAutoPoll() {
 
 export async function renderMuseMail() {
   try {
-    await fetchOverview();
+    await Promise.all([fetchOverview(), fetchReplyRules()]);
     if (mmState.viewTab === "sent" || mmState.viewTab === "queue") {
       await fetchOutboxAndSent();
     } else {

@@ -3,16 +3,20 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { requireAuth } from "../auth.js";
 import { readJsonSetting, writeJsonSetting } from "../json-settings.js";
-import { analyzeMuseMailThread } from "../muse-mail-ai.js";
+import { analyzeMuseMailThread, generateMuseHumanReplyDraft, getDefaultMuseReplyRules } from "../muse-mail-ai.js";
 import { detectMailLanguage, translateMail, type MailTranslateApiConfig } from "../mail-translate.js";
 import { getMuseMailRepository } from "../mysql-store/muse-mail.js";
 import { asyncRoute } from "../server-core.js";
 import { getStore } from "../store.js";
 import type {
   Lead,
+  MuseAccountPurpose,
+  MuseExternalAccount,
   MuseMailDirection,
   MuseMailMessage,
   MuseMailThread,
+  MuseReplyRule,
+  MuseReplyRuleCategory,
   MuseTakeoverStatus,
   MuseWebhookConfig,
   User
@@ -89,35 +93,93 @@ function safeCompareToken(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
+function normalizePurpose(raw: unknown): MuseAccountPurpose {
+  const v = String(raw || "").trim().toLowerCase();
+  if (v === "prospecting" || v === "customer_reply" || v === "fulfillment" || v === "monitor_only") return v;
+  return "customer_reply";
+}
+
+function defaultsByPurpose(purpose: MuseAccountPurpose) {
+  switch (purpose) {
+    case "prospecting":
+      return { autoCreateLead: true, onlyLeadOnInbound: true, autoAnalyzeOnNewMessage: true, allowAutoReply: true };
+    case "fulfillment":
+      return { autoCreateLead: false, onlyLeadOnInbound: true, autoAnalyzeOnNewMessage: true, allowAutoReply: true };
+    case "monitor_only":
+      return { autoCreateLead: false, onlyLeadOnInbound: true, autoAnalyzeOnNewMessage: false, allowAutoReply: false };
+    case "customer_reply":
+    default:
+      return { autoCreateLead: true, onlyLeadOnInbound: false, autoAnalyzeOnNewMessage: true, allowAutoReply: true };
+  }
+}
+
+function normalizeMailboxes(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.map((x) => cleanEmail(x)).filter((x) => x.includes("@")))];
+  }
+  return [...new Set(
+    String(raw || "")
+      .split(/[\s,;\n]+/)
+      .map((x) => cleanEmail(x))
+      .filter((x) => x.includes("@"))
+  )];
+}
+
 async function getOrInitMuseConfig(): Promise<MuseWebhookConfig> {
   const envSecret = String(process.env.MUSE_WEBHOOK_SECRET || "").trim();
   const stored = await readJsonSetting<MuseWebhookConfig | null>(MUSE_CONFIG_KEY, null);
   if (stored && stored.webhookSecret) {
+    const accounts = Array.isArray(stored.accounts) ? stored.accounts : [];
+    const replyRules = Array.isArray(stored.replyRules) && stored.replyRules.length
+      ? stored.replyRules
+      : getDefaultMuseReplyRules();
     return {
       ...stored,
-      webhookSecret: envSecret || stored.webhookSecret
+      webhookSecret: envSecret || stored.webhookSecret,
+      autoDraftOnTakeover: stored.autoDraftOnTakeover !== false,
+      accounts,
+      replyRules
     };
   }
   const initial: MuseWebhookConfig = {
     webhookSecret: envSecret || `muse_${randomBytes(20).toString("hex")}`,
     autoCreateLead: true,
     autoAnalyzeOnNewMessage: true,
+    autoDraftOnTakeover: true,
     defaultTeamId: getStore().users[0]?.teamId || "team_export",
+    accounts: [],
+    replyRules: getDefaultMuseReplyRules(),
     updatedAt: new Date().toISOString()
   };
   await writeJsonSetting(MUSE_CONFIG_KEY, initial);
   return initial;
 }
 
-async function verifyMuseWebhookAuth(req: Request): Promise<{ ok: boolean; config: MuseWebhookConfig }> {
+async function verifyMuseWebhookAuth(req: Request): Promise<{
+  ok: boolean;
+  config: MuseWebhookConfig;
+  account: MuseExternalAccount | null;
+  reason?: string;
+}> {
   const config = await getOrInitMuseConfig();
   const headerToken = String(req.headers["x-muse-token"] || req.headers["x-api-key"] || "").trim();
   const authHeader = String(req.headers.authorization || "").trim();
   const bearerToken = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
   const queryToken = String(req.query.token || "").trim();
   const candidate = headerToken || bearerToken || queryToken;
-  if (!candidate || !config.webhookSecret) return { ok: false, config };
-  return { ok: safeCompareToken(candidate, config.webhookSecret), config };
+  if (!candidate) return { ok: false, config, account: null, reason: "缺少 X-Muse-Token" };
+  if (config.webhookSecret && safeCompareToken(candidate, config.webhookSecret)) {
+    return { ok: true, config, account: null };
+  }
+  for (const acc of config.accounts || []) {
+    if (acc.webhookSecret && safeCompareToken(candidate, acc.webhookSecret)) {
+      if (!acc.enabled) {
+        return { ok: false, config, account: acc, reason: `Muse 账号「${acc.name}」已停用` };
+      }
+      return { ok: true, config, account: acc };
+    }
+  }
+  return { ok: false, config, account: null, reason: "Muse Webhook 鉴权失败，请检查 X-Muse-Token" };
 }
 
 function resolveOwnerByMailbox(teamId: string, mailbox: string): User | null {
@@ -208,7 +270,11 @@ interface RawMuseEventInput {
   _skipAutoAnalyze?: boolean;
 }
 
-async function ingestSingleMuseEvent(raw: RawMuseEventInput, config: MuseWebhookConfig) {
+async function ingestSingleMuseEvent(
+  raw: RawMuseEventInput,
+  config: MuseWebhookConfig,
+  account: MuseExternalAccount | null = null
+) {
   const repo = getMuseMailRepository();
   const store = getStore();
   const teamId = config.defaultTeamId || store.users[0]?.teamId || "team_export";
@@ -224,6 +290,10 @@ async function ingestSingleMuseEvent(raw: RawMuseEventInput, config: MuseWebhook
 
   if (!customerEmail) {
     throw new Error("缺少有效的客户邮箱地址（customerEmail / from / to）");
+  }
+
+  if (account && account.mailboxes.length > 0 && mailbox && !account.mailboxes.includes(mailbox.toLowerCase())) {
+    throw new Error(`邮箱 ${mailbox} 不在 Muse 账号「${account.name}」的允许白名单内`);
   }
 
   const externalMessageId = String(raw.externalMessageId ?? raw.messageId ?? raw.message_id ?? "").trim();
@@ -254,8 +324,11 @@ async function ingestSingleMuseEvent(raw: RawMuseEventInput, config: MuseWebhook
     (l) => l.teamId === teamId && !l.deletedAt && (l.email || "").trim().toLowerCase() === customerEmail
   );
 
-  // 新陌生客户自动建线索（仅当开启 autoCreateLead 且尚无客户/线索）
-  if (!matchedCustomer && !matchedLead && config.autoCreateLead && owner) {
+  // 新陌生客户自动建线索（按账号策略或全局策略控制）
+  const allowCreateLead = account
+    ? account.autoCreateLead && (!account.onlyLeadOnInbound || direction === "inbound")
+    : config.autoCreateLead;
+  if (!matchedCustomer && !matchedLead && allowCreateLead && owner) {
     const domain = extractDomain(customerEmail);
     const derivedCompany =
       String(raw.company || "").trim() ||
@@ -526,7 +599,7 @@ export function registerMuseMailRoutes(app: Express) {
   app.post("/api/muse/events", asyncRoute(async (req: Request, res: Response) => {
     const auth = await verifyMuseWebhookAuth(req);
     if (!auth.ok) {
-      res.status(401).json({ ok: false, message: "Muse Webhook 鉴权失败，请检查 X-Muse-Token" });
+      res.status(401).json({ ok: false, message: auth.reason || "Muse Webhook 鉴权失败，请检查 X-Muse-Token" });
       return;
     }
 
@@ -545,9 +618,18 @@ export function registerMuseMailRoutes(app: Express) {
     }> = [];
 
     const touchedThreadIds = new Set<string>();
+    let lastRuleName = "";
     for (let i = 0; i < rawList.length; i++) {
       try {
-        const out = await ingestSingleMuseEvent({ ...rawList[i], _skipAutoAnalyze: true }, auth.config);
+        const item = { ...rawList[i], _skipAutoAnalyze: true };
+        const rawRule = String(item.museRuleName ?? item.muse_rule_name ?? item.ruleName ?? item.rule ?? "").trim();
+        if (auth.account) {
+          item.museRuleName = rawRule
+            ? (rawRule.startsWith(`[${auth.account.name}]`) ? rawRule : `[${auth.account.name}] ${rawRule}`)
+            : `[${auth.account.name}]`;
+          lastRuleName = rawRule || auth.account.name;
+        }
+        const out = await ingestSingleMuseEvent(item, auth.config, auth.account);
         if (out.thread?.id && !out.duplicated) {
           touchedThreadIds.add(out.thread.id);
         }
@@ -567,15 +649,28 @@ export function registerMuseMailRoutes(app: Express) {
       }
     }
 
-    if (auth.config.autoAnalyzeOnNewMessage) {
+    const shouldAnalyze = auth.account ? auth.account.autoAnalyzeOnNewMessage : auth.config.autoAnalyzeOnNewMessage;
+    if (shouldAnalyze) {
       for (const tid of touchedThreadIds) {
         enqueueThreadAiAnalysis(tid);
       }
     }
 
     const successCount = results.filter((r) => r.ok).length;
+    if (auth.account && successCount > 0) {
+      const fresh = await getOrInitMuseConfig();
+      const target = (fresh.accounts || []).find((a) => a.id === auth.account!.id);
+      if (target) {
+        target.lastActiveAt = new Date().toISOString();
+        target.totalEvents = (target.totalEvents || 0) + successCount;
+        if (lastRuleName) target.lastRuleName = lastRuleName;
+        await writeJsonSetting(MUSE_CONFIG_KEY, fresh).catch(() => undefined);
+      }
+    }
+
     res.json({
       ok: successCount > 0 || rawList.length === 0,
+      accountName: auth.account?.name || "默认主通道",
       received: rawList.length,
       succeeded: successCount,
       results
@@ -585,7 +680,7 @@ export function registerMuseMailRoutes(app: Express) {
   app.get("/api/muse/policy", asyncRoute(async (req: Request, res: Response) => {
     const auth = await verifyMuseWebhookAuth(req);
     if (!auth.ok) {
-      res.status(401).json({ ok: false, message: "Muse Webhook 鉴权失败，请检查 X-Muse-Token" });
+      res.status(401).json({ ok: false, message: auth.reason || "Muse Webhook 鉴权失败，请检查 X-Muse-Token" });
       return;
     }
 
@@ -601,17 +696,20 @@ export function registerMuseMailRoutes(app: Express) {
     const teamId = auth.config.defaultTeamId || store.users[0]?.teamId || "team_export";
     const thread = await repo.findThreadByCustomerEmail(teamId, customerEmail, mailbox);
 
-    const allowAutoReply = !thread || thread.takeoverStatus === "ai_active";
+    const accountAllows = auth.account ? auth.account.allowAutoReply : true;
+    const allowAutoReply = accountAllows && (!thread || thread.takeoverStatus === "ai_active");
     const recentQuotes = store.quickQuoteRecords.filter(
       (q) => q.teamId === teamId && (q.email || "").trim().toLowerCase() === customerEmail
     );
 
     res.json({
       ok: true,
+      accountName: auth.account?.name || "默认主通道",
+      accountPurpose: auth.account?.purpose || "customer_reply",
       customerEmail,
       allowAutoReply,
-      takeoverStatus: thread?.takeoverStatus || "ai_active",
-      takeoverReason: thread?.takeoverReason || "",
+      takeoverStatus: !accountAllows ? "paused" : (thread?.takeoverStatus || "ai_active"),
+      takeoverReason: !accountAllows ? `账号「${auth.account?.name}」策略禁止自动回复` : (thread?.takeoverReason || ""),
       threadId: thread?.id || "",
       customerContext: {
         company: thread?.company || "",
@@ -1265,10 +1363,260 @@ export function registerMuseMailRoutes(app: Express) {
       ...current,
       autoCreateLead: typeof req.body?.autoCreateLead === "boolean" ? req.body.autoCreateLead : current.autoCreateLead,
       autoAnalyzeOnNewMessage: typeof req.body?.autoAnalyzeOnNewMessage === "boolean" ? req.body.autoAnalyzeOnNewMessage : current.autoAnalyzeOnNewMessage,
+      autoDraftOnTakeover: typeof req.body?.autoDraftOnTakeover === "boolean" ? req.body.autoDraftOnTakeover : current.autoDraftOnTakeover,
       updatedAt: new Date().toISOString()
     };
     await writeJsonSetting(MUSE_CONFIG_KEY, next);
     res.json({ config: next });
+  }));
+
+  app.post("/api/muse-mail/accounts", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可添加 Muse 接入账号" });
+      return;
+    }
+    const name = String(req.body?.name || "").trim();
+    if (!name) {
+      res.status(400).json({ message: "请填写 Muse 账号名称" });
+      return;
+    }
+    const purpose = normalizePurpose(req.body?.purpose);
+    const defs = defaultsByPurpose(purpose);
+    const now = new Date().toISOString();
+    const account: MuseExternalAccount = {
+      id: `ma_${randomUUID().slice(0, 10)}`,
+      name,
+      purpose,
+      enabled: req.body?.enabled !== false,
+      webhookSecret: `muse_${randomBytes(20).toString("hex")}`,
+      mailboxes: normalizeMailboxes(req.body?.mailboxes),
+      defaultOwnerId: String(req.body?.defaultOwnerId || "").trim(),
+      defaultOwnerName: String(req.body?.defaultOwnerName || "").trim(),
+      autoCreateLead: typeof req.body?.autoCreateLead === "boolean" ? req.body.autoCreateLead : defs.autoCreateLead,
+      onlyLeadOnInbound: typeof req.body?.onlyLeadOnInbound === "boolean" ? req.body.onlyLeadOnInbound : defs.onlyLeadOnInbound,
+      autoAnalyzeOnNewMessage: typeof req.body?.autoAnalyzeOnNewMessage === "boolean" ? req.body.autoAnalyzeOnNewMessage : defs.autoAnalyzeOnNewMessage,
+      allowAutoReply: typeof req.body?.allowAutoReply === "boolean" ? req.body.allowAutoReply : defs.allowAutoReply,
+      notes: String(req.body?.notes || "").trim(),
+      lastActiveAt: "",
+      totalEvents: 0,
+      lastRuleName: "",
+      createdAt: now,
+      updatedAt: now
+    };
+    const current = await getOrInitMuseConfig();
+    const next: MuseWebhookConfig = {
+      ...current,
+      accounts: [...(current.accounts || []), account],
+      updatedAt: now
+    };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ ok: true, account, config: next });
+  }));
+
+  app.put("/api/muse-mail/accounts/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可修改 Muse 接入账号" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const current = await getOrInitMuseConfig();
+    const accounts = [...(current.accounts || [])];
+    const idx = accounts.findIndex((a) => a.id === id);
+    if (idx < 0) {
+      res.status(404).json({ message: "未找到该 Muse 账号" });
+      return;
+    }
+    const prev = accounts[idx];
+    const now = new Date().toISOString();
+    const updated: MuseExternalAccount = {
+      ...prev,
+      name: req.body?.name !== undefined ? (String(req.body.name || "").trim() || prev.name) : prev.name,
+      purpose: req.body?.purpose !== undefined ? normalizePurpose(req.body.purpose) : prev.purpose,
+      enabled: typeof req.body?.enabled === "boolean" ? req.body.enabled : prev.enabled,
+      mailboxes: req.body?.mailboxes !== undefined ? normalizeMailboxes(req.body.mailboxes) : prev.mailboxes,
+      autoCreateLead: typeof req.body?.autoCreateLead === "boolean" ? req.body.autoCreateLead : prev.autoCreateLead,
+      onlyLeadOnInbound: typeof req.body?.onlyLeadOnInbound === "boolean" ? req.body.onlyLeadOnInbound : prev.onlyLeadOnInbound,
+      autoAnalyzeOnNewMessage: typeof req.body?.autoAnalyzeOnNewMessage === "boolean" ? req.body.autoAnalyzeOnNewMessage : prev.autoAnalyzeOnNewMessage,
+      allowAutoReply: typeof req.body?.allowAutoReply === "boolean" ? req.body.allowAutoReply : prev.allowAutoReply,
+      notes: req.body?.notes !== undefined ? String(req.body.notes || "").trim() : prev.notes,
+      updatedAt: now
+    };
+    accounts[idx] = updated;
+    const next: MuseWebhookConfig = { ...current, accounts, updatedAt: now };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ ok: true, account: updated, config: next });
+  }));
+
+  app.post("/api/muse-mail/accounts/:id/rotate-token", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可重置账号密钥" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const current = await getOrInitMuseConfig();
+    const accounts = [...(current.accounts || [])];
+    const idx = accounts.findIndex((a) => a.id === id);
+    if (idx < 0) {
+      res.status(404).json({ message: "未找到该 Muse 账号" });
+      return;
+    }
+    const now = new Date().toISOString();
+    accounts[idx] = { ...accounts[idx], webhookSecret: `muse_${randomBytes(20).toString("hex")}`, updatedAt: now };
+    const next: MuseWebhookConfig = { ...current, accounts, updatedAt: now };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ ok: true, account: accounts[idx], config: next });
+  }));
+
+  app.delete("/api/muse-mail/accounts/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可删除 Muse 账号" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const current = await getOrInitMuseConfig();
+    const accounts = (current.accounts || []).filter((a) => a.id !== id);
+    const next: MuseWebhookConfig = { ...current, accounts, updatedAt: new Date().toISOString() };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ ok: true, config: next });
+  }));
+
+  app.get("/api/muse-mail/reply-rules", requireAuth, asyncRoute(async (_req: Request, res: Response) => {
+    const config = await getOrInitMuseConfig();
+    res.json({
+      rules: config.replyRules || getDefaultMuseReplyRules(),
+      autoDraftOnTakeover: config.autoDraftOnTakeover !== false
+    });
+  }));
+
+  app.post("/api/muse-mail/reply-rules", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可新增回复规则" });
+      return;
+    }
+    const name = String(req.body?.name || "").trim();
+    if (!name) {
+      res.status(400).json({ message: "请填写规则名称" });
+      return;
+    }
+    const now = new Date().toISOString();
+    const rawCat = String(req.body?.category || "custom").trim() as MuseReplyRuleCategory;
+    const rule: MuseReplyRule = {
+      id: `mrr_${randomUUID().slice(0, 10)}`,
+      name,
+      category: ["inquiry_quote", "sample_confirm", "price_objection", "pi_close", "gentle_followup", "custom"].includes(rawCat) ? rawCat : "custom",
+      enabled: req.body?.enabled !== false,
+      triggerKeywords: String(req.body?.triggerKeywords || "")
+        .split(/[,，;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      requiredPoints: String(req.body?.requiredPoints || "").trim(),
+      forbiddenPoints: String(req.body?.forbiddenPoints || "").trim(),
+      tone: String(req.body?.tone || "专业务实、外贸厂家直接口吻").trim(),
+      templateEn: String(req.body?.templateEn || "").trim(),
+      isBuiltin: false,
+      updatedAt: now
+    };
+    const current = await getOrInitMuseConfig();
+    const next: MuseWebhookConfig = {
+      ...current,
+      replyRules: [...(current.replyRules || getDefaultMuseReplyRules()), rule],
+      updatedAt: now
+    };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ ok: true, rule, rules: next.replyRules });
+  }));
+
+  app.put("/api/muse-mail/reply-rules/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可修改回复规则" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const current = await getOrInitMuseConfig();
+    const rules = [...(current.replyRules || getDefaultMuseReplyRules())];
+    const idx = rules.findIndex((r) => r.id === id);
+    if (idx < 0) {
+      res.status(404).json({ message: "未找到该回复规则" });
+      return;
+    }
+    const prev = rules[idx];
+    const now = new Date().toISOString();
+    rules[idx] = {
+      ...prev,
+      name: req.body?.name !== undefined ? (String(req.body.name || "").trim() || prev.name) : prev.name,
+      enabled: typeof req.body?.enabled === "boolean" ? req.body.enabled : prev.enabled,
+      triggerKeywords: req.body?.triggerKeywords !== undefined
+        ? (Array.isArray(req.body.triggerKeywords)
+          ? req.body.triggerKeywords.map((x: unknown) => String(x || "").trim()).filter(Boolean)
+          : String(req.body.triggerKeywords || "").split(/[,，;\n]+/).map((s) => s.trim()).filter(Boolean))
+        : prev.triggerKeywords,
+      requiredPoints: req.body?.requiredPoints !== undefined ? String(req.body.requiredPoints || "").trim() : prev.requiredPoints,
+      forbiddenPoints: req.body?.forbiddenPoints !== undefined ? String(req.body.forbiddenPoints || "").trim() : prev.forbiddenPoints,
+      tone: req.body?.tone !== undefined ? String(req.body.tone || "").trim() : prev.tone,
+      templateEn: req.body?.templateEn !== undefined ? String(req.body.templateEn || "").trim() : prev.templateEn,
+      updatedAt: now
+    };
+    const next: MuseWebhookConfig = { ...current, replyRules: rules, updatedAt: now };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ ok: true, rule: rules[idx], rules });
+  }));
+
+  app.delete("/api/muse-mail/reply-rules/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可删除回复规则" });
+      return;
+    }
+    const id = String(req.params.id || "").trim();
+    const current = await getOrInitMuseConfig();
+    const rules = (current.replyRules || []).filter((r) => r.id !== id);
+    const next: MuseWebhookConfig = { ...current, replyRules: rules, updatedAt: new Date().toISOString() };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({ ok: true, rules });
+  }));
+
+  app.post("/api/muse-mail/threads/:id/generate-reply", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
+
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(String(req.params.id || ""));
+    if (!thread) { res.status(404).json({ message: "会话不存在" }); return; }
+    if (!canUserSeeThread(user, thread)) { res.status(403).json({ message: "无权操作该会话" }); return; }
+
+    const messages = await repo.listMessagesByThread(thread.id);
+    const config = await getOrInitMuseConfig();
+    const rules = config.replyRules && config.replyRules.length ? config.replyRules : getDefaultMuseReplyRules();
+    const requestedRuleId = String(req.body?.ruleId || "auto").trim();
+    const instruction = String(req.body?.instruction || "").trim();
+    const previousDraft = String(req.body?.previousDraft || "").trim();
+    const editedDraft = String(req.body?.editedDraft || "").trim();
+
+    const draft = await generateMuseHumanReplyDraft({
+      thread,
+      messages,
+      rules,
+      requestedRuleId,
+      instruction,
+      previousDraft,
+      editedDraft,
+      senderName: user.name || "Sales Team"
+    });
+    res.json({ ok: true, draft });
   }));
 
   app.post("/api/muse-mail/config/rotate-token", requireAuth, asyncRoute(async (req: Request, res: Response) => {

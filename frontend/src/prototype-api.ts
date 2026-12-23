@@ -164,6 +164,7 @@ import { renderQuickQuote } from "./modules/quick-quote";
 // === CUSTOM START: muse-mail ===
 import { renderMuseMail } from "./modules/muse-mail";
 import { renderMorningBrief } from "./modules/morning-brief";
+import { renderDataScreen } from "./modules/data-screen";
 import { bindLoginFiveRoleChips, renderFollowupChecklist, renderNexfabWorkbenchBanner } from "./modules/nexfab-workbench";
 import { renderSamples } from "./modules/samples";
 import { renderRepurchase } from "./modules/repurchase";
@@ -4799,6 +4800,9 @@ export function activateNavView(view: string, after?: () => void) {
   }
   if (view === "morning-brief") {
     void renderMorningBrief();
+  }
+  if (view === "data-screen") {
+    void renderDataScreen();
   }
   if (view === "followup-checklist") {
     void renderFollowupChecklist();

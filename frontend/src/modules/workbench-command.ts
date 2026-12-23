@@ -339,6 +339,9 @@ export async function renderCommandWorkbench(): Promise<void> {
             </select>
             <span>${escapeHtml(custHoliday.name)} <b>${custHoliday.daysUntil}</b> 天</span>
           </label>
+          <button type="button" class="nf-cmd-mini-btn nf-cmd-approval-btn ${k.pendingApprovalsCount > 0 ? "has-pending" : ""}" data-cmd-jump="approval-center" title="进入审批中心处理待办审批">
+            📋 审批中心${k.pendingApprovalsCount > 0 ? ` <em>${k.pendingApprovalsCount}</em>` : ""}
+          </button>
           <button type="button" class="nf-cmd-mini-btn" id="nfCmdRefreshAll">刷新全貌</button>
         </div>
       </div>
@@ -417,6 +420,7 @@ export async function renderCommandWorkbench(): Promise<void> {
             <span class="nf-cmd-pill red">🔴 紧急 ${activeSecretary.filter((x) => x.severity === "urgent").length}</span>
             <span class="nf-cmd-pill amber">🟠 今日必办 ${activeSecretary.filter((x) => x.severity === "high").length}</span>
             <span class="nf-cmd-pill blue">🔵 建议与基建 ${activeSecretary.filter((x) => x.severity === "medium" || x.severity === "info").length}</span>
+            <button type="button" class="btn nf-xs-btn" data-cmd-jump="approval-center">📋 审批中心${k.pendingApprovalsCount > 0 ? ` (${k.pendingApprovalsCount})` : ""} →</button>
           </div>
         </div>
         <div class="nf-sec-grid">
