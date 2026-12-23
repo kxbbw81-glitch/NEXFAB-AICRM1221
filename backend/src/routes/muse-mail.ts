@@ -872,24 +872,41 @@ export function registerMuseMailRoutes(app: Express) {
     if (!user) { res.status(404).json({ message: "账号不存在" }); return; }
 
     const repo = getMuseMailRepository();
-    const allTeamThreads = await repo.listThreads(user.teamId);
+    const allTeamThreads = (await repo.listThreads(user.teamId)).filter((t) => t.stageLabel !== "已合并");
     const visible = allTeamThreads.filter((t) => canUserSeeThread(user, t));
 
     const mailboxFilter = String(req.query.mailbox || "").trim().toLowerCase();
     const statusFilter = String(req.query.status || "").trim();
     const gradeFilter = String(req.query.grade || "").trim().toUpperCase();
+    const ownerFilter = String(req.query.owner || "").trim();
+    const dateFrom = String(req.query.dateFrom || "").trim();
+    const dateTo = String(req.query.dateTo || "").trim();
+    const unreadOnly = String(req.query.unreadOnly || "") === "1";
     const q = String(req.query.q || "").trim().toLowerCase();
 
     const filtered = visible.filter((t) => {
       if (mailboxFilter && t.mailbox.toLowerCase() !== mailboxFilter) return false;
       if (statusFilter && t.takeoverStatus !== statusFilter) return false;
       if (gradeFilter && t.intentGrade !== gradeFilter) return false;
+      if (ownerFilter && t.ownerId !== ownerFilter && t.ownerName !== ownerFilter) return false;
+      if (unreadOnly && !(t.unreadCount > 0)) return false;
+      if (dateFrom && (t.lastMessageAt || "").slice(0, 10) < dateFrom) return false;
+      if (dateTo && (t.lastMessageAt || "").slice(0, 10) > dateTo) return false;
       if (q) {
         const hay = `${t.company} ${t.customerName} ${t.customerEmail} ${t.subjectLatest} ${t.snippetLatest} ${t.mailbox}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+
+    const ownersMap = new Map<string, string>();
+    for (const t of visible) {
+      if (t.ownerId || t.ownerName) {
+        const key = t.ownerId || t.ownerName;
+        if (!ownersMap.has(key)) ownersMap.set(key, t.ownerName || t.ownerId);
+      }
+    }
+    const owners = [...ownersMap.entries()].map(([id, name]) => ({ id, name }));
 
     const configuredMailboxes = await getOrInitMailboxes().catch(() => []);
     const allowedConfiguredEmails = configuredMailboxes
@@ -935,8 +952,23 @@ export function registerMuseMailRoutes(app: Express) {
       syncStatus: buildSyncStatus(latestMessageAt, recentOutbox, totalOutboundCount),
       mailboxSyncStatus,
       mailboxes,
+      owners,
+      pendingThreadIds: pendingSummary.pendingThreads.map((t) => t.id),
       threads: filtered
     });
+  }));
+
+  // P2-7：标记会话已读
+  app.post("/api/muse-mail/threads/:id/read", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const repo = getMuseMailRepository();
+    const thread = await repo.getThreadById(String(req.params.id || ""));
+    if (!thread) { res.status(404).json({ message: "会话不存在" }); return; }
+    if (thread.unreadCount > 0) {
+      thread.unreadCount = 0;
+      thread.updatedAt = new Date().toISOString();
+      await repo.upsertThread(thread);
+    }
+    res.json({ ok: true, id: thread.id, unreadCount: 0 });
   }));
 
   // P0-1：十箱对账心跳上报接口（由 Hostinger 同步脚本每轮上报每箱实数）
@@ -1224,15 +1256,20 @@ export function registerMuseMailRoutes(app: Express) {
     const visibleThreadIds = new Set(visibleThreads.map((t) => t.id));
     const isSup = isSupervisorRole(user.role);
 
+    const sentLimit = Math.min(Math.max(Number(req.query.limit) || 200, 50), 2000);
     const allOutbox = await repo.listRecentOutbox(user.teamId, 150);
-    const allSent = await repo.listOutboundMessages(user.teamId, 200);
+    const allSent = await repo.listOutboundMessages(user.teamId, sentLimit);
     const outbox = isSup ? allOutbox : allOutbox.filter((o) => !o.threadId || visibleThreadIds.has(o.threadId) || o.createdBy === user.id);
     const sentMessages = isSup ? allSent : allSent.filter((m) => visibleThreadIds.has(m.threadId));
+    const totalOutboundCount = visibleThreads.reduce((sum, t) => sum + t.museReplyCount + t.humanReplyCount, 0);
 
     res.json({
       outbox,
       sentMessages,
-      syncStatus: buildSyncStatus(visibleThreads[0]?.lastMessageAt || "", allOutbox, allSent.length)
+      sentLimit,
+      totalOutboundCount,
+      hasMoreSent: sentMessages.length >= sentLimit && sentMessages.length < totalOutboundCount,
+      syncStatus: buildSyncStatus(visibleThreads[0]?.lastMessageAt || "", allOutbox, totalOutboundCount)
     });
   }));
 

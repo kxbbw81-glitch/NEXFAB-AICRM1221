@@ -65,8 +65,10 @@ interface MuseMailMessage {
   toEmail: string;
   subject: string;
   bodyText: string;
+  bodyHtml?: string;
   museRuleName: string;
   museDecision: string;
+  museRawMeta?: Record<string, unknown>;
   sentAt: string;
 }
 
@@ -95,6 +97,8 @@ interface MuseOverviewResponse {
   };
   syncStatus?: MuseSyncStatus;
   mailboxes: string[];
+  owners?: Array<{ id: string; name: string }>;
+  pendingThreadIds?: string[];
   threads: MuseMailThread[];
 }
 
@@ -172,6 +176,7 @@ const PURPOSE_META: Record<MuseAccountPurpose, { label: string; badgeCls: string
 };
 
 let mmAutoPollTimer: number | null = null;
+let mmSearchDebounceTimer: number | null = null;
 
 const mmState = {
   loading: false,
@@ -182,6 +187,7 @@ const mmState = {
   syncingNow: false,
   isSupervisor: false,
   bilingualEnabled: {} as Record<string, boolean>,
+  showHtmlByMsgId: {} as Record<string, boolean>,
   translationsByMsgId: {} as Record<string, { subjectZh: string; bodyZh: string; engine: string; alreadyChinese: boolean }>,
   replyRules: [] as MuseReplyRule[],
   autoDraftOnTakeover: true,
@@ -210,18 +216,74 @@ const mmState = {
     sentCount: 0
   } as MuseSyncStatus,
   mailboxes: [] as string[],
+  owners: [] as Array<{ id: string; name: string }>,
+  pendingThreadIds: [] as string[],
   threads: [] as MuseMailThread[],
   outboxList: [] as MuseMailOutboxItem[],
   sentMessages: [] as MuseMailMessage[],
+  sentLimit: 200,
+  hasMoreSent: false,
   selectedThreadId: "",
   activeThread: null as MuseMailThread | null,
   activeMessages: [] as MuseMailMessage[],
   activeOutbox: [] as MuseMailOutboxItem[],
   filterMailbox: "",
+  filterOwner: "",
   filterGrade: "",
   filterStatus: "",
+  filterDateFrom: "",
+  filterDateTo: "",
+  filterUnreadOnly: false,
   filterQuery: ""
 };
+
+function sanitizeEmailHtml(rawHtml: string): string {
+  if (!rawHtml) return "";
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(rawHtml, "text/html");
+    const blockedTags = ["script", "iframe", "object", "embed", "form", "style", "meta", "link", "base", "applet"];
+    blockedTags.forEach((tag) => doc.querySelectorAll(tag).forEach((el) => el.remove()));
+    doc.body.querySelectorAll("*").forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        const val = attr.value.trim().toLowerCase();
+        if (name.startsWith("on") || name === "srcdoc") {
+          el.removeAttribute(attr.name);
+        } else if ((name === "href" || name === "src" || name === "action") && (val.startsWith("javascript:") || val.startsWith("vbscript:") || val.startsWith("data:text/html"))) {
+          el.removeAttribute(attr.name);
+        }
+      }
+      if (el.tagName === "A") {
+        el.setAttribute("target", "_blank");
+        el.setAttribute("rel", "noopener noreferrer");
+      }
+    });
+    return doc.body.innerHTML;
+  } catch {
+    return escapeHtml(rawHtml);
+  }
+}
+
+function extractMessageAttachments(meta?: Record<string, unknown>): Array<{ filename: string; size?: number; url?: string }> {
+  if (!meta || !Array.isArray(meta.attachments)) return [];
+  return meta.attachments
+    .map((item) => {
+      if (typeof item === "string") return { filename: item };
+      if (item && typeof item === "object") {
+        const obj = item as Record<string, unknown>;
+        const filename = String(obj.filename || obj.name || "").trim();
+        if (!filename) return null;
+        return {
+          filename,
+          size: typeof obj.size === "number" ? obj.size : undefined,
+          url: typeof obj.url === "string" && /^https?:\/\//i.test(obj.url) ? obj.url : undefined
+        };
+      }
+      return null;
+    })
+    .filter((x): x is { filename: string; size?: number; url?: string } => Boolean(x));
+}
 
 function fmtTime(iso: string): string {
   if (!iso) return "";
@@ -305,8 +367,12 @@ async function fetchOverview() {
   mmState.loading = true;
   const params = new URLSearchParams();
   if (mmState.filterMailbox) params.set("mailbox", mmState.filterMailbox);
+  if (mmState.filterOwner) params.set("owner", mmState.filterOwner);
   if (mmState.filterGrade) params.set("grade", mmState.filterGrade);
   if (mmState.filterStatus) params.set("status", mmState.filterStatus);
+  if (mmState.filterDateFrom) params.set("dateFrom", mmState.filterDateFrom);
+  if (mmState.filterDateTo) params.set("dateTo", mmState.filterDateTo);
+  if (mmState.filterUnreadOnly) params.set("unreadOnly", "1");
   if (mmState.filterQuery) params.set("q", mmState.filterQuery);
   try {
     const data = await api<MuseOverviewResponse>(`/api/muse-mail/overview?${params.toString()}`);
@@ -319,6 +385,8 @@ async function fetchOverview() {
     };
     if (data.syncStatus) mmState.syncStatus = data.syncStatus;
     mmState.mailboxes = data.mailboxes || [];
+    mmState.owners = data.owners || [];
+    mmState.pendingThreadIds = data.pendingThreadIds || [];
     mmState.threads = data.threads || [];
     if (!mmState.selectedThreadId && mmState.threads.length) {
       mmState.selectedThreadId = mmState.threads[0].id;
@@ -331,10 +399,153 @@ async function fetchOverview() {
 }
 
 async function fetchOutboxAndSent() {
-  const data = await api<{ outbox: MuseMailOutboxItem[]; sentMessages: MuseMailMessage[]; syncStatus?: MuseSyncStatus }>("/api/muse-mail/outbox");
+  const data = await api<{
+    outbox: MuseMailOutboxItem[];
+    sentMessages: MuseMailMessage[];
+    hasMoreSent?: boolean;
+    syncStatus?: MuseSyncStatus;
+  }>(`/api/muse-mail/outbox?limit=${mmState.sentLimit}`);
   mmState.outboxList = data.outbox || [];
   mmState.sentMessages = data.sentMessages || [];
+  mmState.hasMoreSent = Boolean(data.hasMoreSent);
   if (data.syncStatus) mmState.syncStatus = data.syncStatus;
+}
+
+async function openSyncOpsModal() {
+  try {
+    const [eventsRes, dupRes] = await Promise.all([
+      api<{
+        summary: { lastCallbackAt: string; last24hCreated: number; last24hDuplicate: number; last24hFailed: number; consecutiveFailed: number; alertConsecutiveFailed: boolean };
+        deadLetters: Array<{ id: string; externalMessageId: string; mailbox: string; direction: string; customerEmail: string; errorMessage: string; receivedAt: string }>;
+      }>("/api/muse-mail/sync-events?limit=60"),
+      api<{
+        totalGroups: number;
+        groups: Array<{ key: string; threads: Array<{ id: string; customerEmail: string; company: string; mailbox: string; messageCount: number; lastMessageAt: string }> }>;
+      }>("/api/muse-mail/threads/duplicates")
+    ]);
+
+    const s = eventsRes.summary;
+    const deadLetters = eventsRes.deadLetters || [];
+    const groups = dupRes.groups || [];
+
+    const html = `
+      <div class="mm-config-modal" id="mmOpsModalRoot">
+        <div class="mm-cfg-section">
+          <div class="mm-cfg-bar">
+            <strong>1. Muse 同步事件与死信队列（近 24 小时）</strong>
+            <button class="btn" type="button" id="mmOpsReclassifyBtn">🔄 一键重分类存量会话</button>
+          </div>
+          <div class="mm-ops-kpis">
+            <div class="mm-ops-kpi"><span>24h 新增入库</span><b>${s.last24hCreated}</b></div>
+            <div class="mm-ops-kpi"><span>24h 幂等去重</span><b>${s.last24hDuplicate}</b></div>
+            <div class="mm-ops-kpi"><span>24h 失败 / 死信</span><b style="color:${s.last24hFailed > 0 ? "#b91c1c" : "#0f172a"};">${s.last24hFailed}</b></div>
+            <div class="mm-ops-kpi"><span>最近回调时间</span><b style="font-size:13px;">${s.lastCallbackAt ? escapeHtml(fmtTime(s.lastCallbackAt)) : "暂无"}</b></div>
+          </div>
+          ${deadLetters.length ? `
+            <div style="max-height:180px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;">
+              <table class="mm-outbox-table">
+                <thead><tr><th>时间</th><th>邮箱 / 客户</th><th>失败原因</th><th>操作</th></tr></thead>
+                <tbody>
+                  ${deadLetters.map((d) => `
+                    <tr>
+                      <td style="white-space:nowrap;">${escapeHtml(fmtTime(d.receivedAt))}</td>
+                      <td><div>${escapeHtml(d.mailbox || "—")}</div><small style="color:#64748b;">${escapeHtml(d.customerEmail || d.externalMessageId)}</small></td>
+                      <td style="color:#b91c1c;">${escapeHtml(d.errorMessage || "未知错误")}</td>
+                      <td><button class="btn btn-sm btn-primary" type="button" data-ops-replay="${escapeHtml(d.id)}">重放</button></td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          ` : `<div class="mm-cfg-hint">✅ 当前无失败死信事件。</div>`}
+        </div>
+
+        <div class="mm-cfg-section">
+          <strong>2. 重复拆分会话检测与合并（共 ${groups.length} 组）</strong>
+          ${groups.length ? `
+            <div class="mm-acc-list">
+              ${groups.map((g) => {
+                const primary = g.threads[0];
+                const secondaries = g.threads.slice(1);
+                return `
+                  <div class="mm-acc-card" style="cursor:default;">
+                    <div class="mm-acc-top">
+                      <b>${escapeHtml(g.key)}（主会话：${escapeHtml(primary.customerEmail)} · ${primary.messageCount} 封）</b>
+                      ${secondaries.map((sec) => `
+                        <button class="btn btn-sm btn-primary" type="button" data-ops-merge-primary="${escapeHtml(primary.id)}" data-ops-merge-secondary="${escapeHtml(sec.id)}">
+                          合并 ${escapeHtml(sec.customerEmail)} (${sec.messageCount}封) → 主会话
+                        </button>
+                      `).join("")}
+                    </div>
+                    <div class="mm-acc-meta">
+                      ${g.threads.map((t) => `<span>${escapeHtml(t.customerEmail)} (${t.messageCount}封 · ${escapeHtml(fmtTime(t.lastMessageAt))})</span>`).join(" / ")}
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          ` : `<div class="mm-cfg-hint">✅ 当前无重复拆分的客户会话。</div>`}
+        </div>
+      </div>
+    `;
+
+    openModal("📡 同步观测 · 死信重放与重复会话合并", html, `<button class="btn" type="button" data-close-modal>关闭</button>`);
+
+    const root = qs<HTMLElement>("#mmOpsModalRoot");
+    root?.querySelector<HTMLButtonElement>("#mmOpsReclassifyBtn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.disabled = true;
+      btn.textContent = "重分类执行中...";
+      try {
+        const res = await api<{ after: { pendingCount: number; gradeA: number } }>("/api/muse-mail/reclassify-all", { method: "POST" });
+        toast(`存量会话重分类完成：真实待回复 ${res.after?.pendingCount ?? 0} 家，A 类 ${res.after?.gradeA ?? 0} 家`);
+        await renderMuseMail();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "重分类失败");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔄 一键重分类存量会话";
+      }
+    });
+
+    root?.querySelectorAll<HTMLButtonElement>("[data-ops-replay]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.opsReplay || "";
+        btn.disabled = true;
+        try {
+          await api(`/api/muse-mail/sync-events/${encodeURIComponent(id)}/replay`, { method: "POST" });
+          toast("死信事件重放成功");
+          await openSyncOpsModal();
+          await renderMuseMail();
+        } catch (err) {
+          toast(err instanceof Error ? err.message : "重放失败");
+          btn.disabled = false;
+        }
+      });
+    });
+
+    root?.querySelectorAll<HTMLButtonElement>("[data-ops-merge-primary]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const primaryThreadId = btn.dataset.opsMergePrimary || "";
+        const secondaryThreadId = btn.dataset.opsMergeSecondary || "";
+        btn.disabled = true;
+        try {
+          const res = await api<{ movedMessages: number; totalMessages: number }>("/api/muse-mail/threads/merge", {
+            method: "POST",
+            body: JSON.stringify({ primaryThreadId, secondaryThreadId })
+          });
+          toast(`合并成功：迁移 ${res.movedMessages} 封，主会话现共 ${res.totalMessages} 封`);
+          await openSyncOpsModal();
+          await renderMuseMail();
+        } catch (err) {
+          toast(err instanceof Error ? err.message : "合并失败");
+          btn.disabled = false;
+        }
+      });
+    });
+  } catch (err) {
+    toast(err instanceof Error ? err.message : "加载同步观测数据失败");
+  }
 }
 
 function openComposeEmailModal() {
@@ -568,7 +779,7 @@ async function openMuseConfigModal(initialTab: "accounts" | "rules" = "accounts"
                   <span class="mm-badge grade-A">系统默认</span>
                   <span class="mm-badge grade-B">启用中</span>
                 </div>
-                <small style="color:var(--muted,#64748b);">兼容现有 15 邮箱同步脚本</small>
+                <small style="color:var(--muted,#64748b);">兼容现有 10 邮箱同步脚本</small>
               </div>
               <div class="mm-acc-meta">
                 <span>邮箱范围：全部邮箱</span>
@@ -991,9 +1202,12 @@ function renderPanelHtml() {
   const root = qs<HTMLElement>("#muse-mail");
   if (!root) return;
 
-  const { stats, syncStatus, mailboxes, threads, activeThread, activeMessages, isSupervisor, viewTab } = mmState;
+  const { stats, syncStatus, mailboxes, owners, threads, activeThread, activeMessages, isSupervisor, viewTab } = mmState;
   const ai = activeThread?.aiAnalysis || null;
-  const displayThreads = viewTab === "inbox" ? threads.filter((t) => t.lastDirection === "inbound") : threads;
+  const pendingSet = new Set(mmState.pendingThreadIds || []);
+  const displayThreads = viewTab === "inbox"
+    ? threads.filter((t) => (pendingSet.size ? pendingSet.has(t.id) : t.lastDirection === "inbound"))
+    : threads;
   const hbLabel = syncStatus.online
     ? `实时同步在线 · 心跳 ${fmtTime(syncStatus.lastHeartbeatAt)}`
     : syncStatus.latestMessageAt
@@ -1038,6 +1252,7 @@ function renderPanelHtml() {
           <button class="btn" type="button" id="mmSyncNowBtn" ${mmState.syncingNow ? "disabled" : ""}>${mmState.syncingNow ? "同步中..." : "⚡ 立即同步"}</button>
           <button class="btn" type="button" id="mmBatchAnalyzeBtn">批量 AI 复盘</button>
           <button class="btn" type="button" id="mmExportCsvBtn">导出 Excel</button>
+          ${isSupervisor ? `<button class="btn" type="button" id="mmOpsBtn" title="同步事件日志、死信重放、重复会话合并与存量重分类">📡 同步观测</button>` : ""}
           ${isSupervisor ? `<button class="btn" type="button" id="mmConfigBtn" title="查看同步密钥与 Webhook 接入配置">⚙ 管理员接入</button>` : ""}
         </div>
       </header>
@@ -1052,16 +1267,20 @@ function renderPanelHtml() {
 
       <div class="mm-view-tabs" role="tablist">
         <button type="button" class="mm-vtab ${viewTab === "all" ? "is-active" : ""}" data-mm-tab="all">全部会话 (${threads.length})</button>
-        <button type="button" class="mm-vtab ${viewTab === "inbox" ? "is-active" : ""}" data-mm-tab="inbox">📥 收件箱 · 待回复 (${threads.filter((t) => t.lastDirection === "inbound").length})</button>
+        <button type="button" class="mm-vtab ${viewTab === "inbox" ? "is-active" : ""}" data-mm-tab="inbox">📥 收件箱 · 待回复 (${stats.inboxPendingCount || 0})</button>
         <button type="button" class="mm-vtab ${viewTab === "sent" ? "is-active" : ""}" data-mm-tab="sent">📤 发件箱 · 已发送 (${stats.totalOutboundCount || mmState.sentMessages.length})</button>
         <button type="button" class="mm-vtab ${viewTab === "queue" ? "is-active" : ""}" data-mm-tab="queue">⏳ 发送队列 / 出箱 (${syncStatus.pendingOutboxCount + syncStatus.failedOutboxCount})</button>
       </div>
 
       <div class="mm-filters">
-        <input type="search" id="mmSearchInput" placeholder="搜索公司 / 客户邮箱 / 邮件主题 / 内容关键词..." value="${escapeHtml(mmState.filterQuery)}" />
+        <input type="search" id="mmSearchInput" placeholder="输入公司 / 邮箱 / 主题关键词实时筛选（或回车）..." value="${escapeHtml(mmState.filterQuery)}" />
         <select id="mmMailboxFilter" class="select">
           <option value="">全部邮箱 (${mailboxes.length})</option>
           ${mailboxes.map((b) => `<option value="${escapeHtml(b)}" ${mmState.filterMailbox === b ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
+        </select>
+        <select id="mmOwnerFilter" class="select">
+          <option value="">全部负责人 (${owners.length})</option>
+          ${owners.map((o) => `<option value="${escapeHtml(o.id)}" ${mmState.filterOwner === o.id ? "selected" : ""}>${escapeHtml(o.name)}</option>`).join("")}
         </select>
         <select id="mmGradeFilter" class="select">
           <option value="">全部意向等级</option>
@@ -1075,15 +1294,22 @@ function renderPanelHtml() {
           <option value="human_takeover" ${mmState.filterStatus === "human_takeover" ? "selected" : ""}>已人工接管</option>
           <option value="paused" ${mmState.filterStatus === "paused" ? "selected" : ""}>已暂停 AI</option>
         </select>
+        <input type="date" id="mmDateFrom" title="起始日期" value="${escapeHtml(mmState.filterDateFrom)}" />
+        <span style="font-size:11.5px;color:#64748b;">至</span>
+        <input type="date" id="mmDateTo" title="截止日期" value="${escapeHtml(mmState.filterDateTo)}" />
+        <button type="button" class="btn ${mmState.filterUnreadOnly ? "mm-btn-active" : ""}" id="mmUnreadFilter" style="height:34px;font-size:12px;">
+          ${mmState.filterUnreadOnly ? "● 仅看未读" : "仅看未读"}
+        </button>
       </div>
 
       ${viewTab === "sent" ? `
         <div class="mm-panel" style="max-height:none;">
           <div class="mm-panel-head">
             <div>
-              <b>📤 发件箱 · 全部已发邮件（最近 ${sentRows.length} 封）</b>
-              <small>汇总全部 15 个公司邮箱通过 CRM 或 Muse 发出的邮件，点击「进入会话」查看完整上下文</small>
+              <b>📤 发件箱 · 已发客户回信（已加载 ${sentRows.length} / 共 ${stats.totalOutboundCount || sentRows.length} 封）</b>
+              <small>汇总全部 10 个公司邮箱的客户会话回信子集（不含冷开发信），点击「进入会话」查看完整上下文</small>
             </div>
+            ${mmState.hasMoreSent ? `<button type="button" class="btn btn-sm" id="mmLoadMoreSentBtn">加载更多历史 (+200)</button>` : ""}
           </div>
           <div style="overflow-x:auto;">
             <table class="mm-outbox-table">
@@ -1153,10 +1379,13 @@ function renderPanelHtml() {
           </div>
           <div class="mm-panel-body" id="mmThreadList">
             ${displayThreads.length ? displayThreads.map((t) => `
-              <div class="mm-thread-item ${t.id === mmState.selectedThreadId ? "is-active" : ""}" data-thread-id="${escapeHtml(t.id)}">
+              <div class="mm-thread-item ${t.id === mmState.selectedThreadId ? "is-active" : ""} ${t.unreadCount > 0 ? "has-unread" : ""}" data-thread-id="${escapeHtml(t.id)}">
                 <div class="mm-thread-top">
                   <span class="mm-thread-company">${escapeHtml(t.company || t.customerName || t.customerEmail)}</span>
-                  <span style="font-size:11px;color:var(--muted,#64748b);white-space:nowrap;">${escapeHtml(fmtTime(t.lastMessageAt))}</span>
+                  <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                    ${t.unreadCount > 0 ? `<span class="mm-badge unread">${t.unreadCount} 未读</span>` : ""}
+                    <span style="font-size:11px;color:var(--muted,#64748b);">${escapeHtml(fmtTime(t.lastMessageAt))}</span>
+                  </span>
                 </div>
                 <div class="mm-thread-meta">
                   ${t.intentGrade ? `<span class="mm-badge grade-${t.intentGrade}">${t.intentGrade}类</span>` : ""}
@@ -1231,6 +1460,10 @@ function renderPanelHtml() {
               ${activeMessages.map((m, idx) => {
                 const showZh = Boolean(mmState.bilingualEnabled[activeThread.id]);
                 const tr = showZh ? mmState.translationsByMsgId[m.id] : undefined;
+                const hasHtml = Boolean(m.bodyHtml && m.bodyHtml.trim().length > 10);
+                const looksRawHtml = /<(html|body|table|div|p|br)\b/i.test(m.bodyText || "");
+                const renderHtmlMode = hasHtml && (mmState.showHtmlByMsgId[m.id] ?? looksRawHtml);
+                const attachments = extractMessageAttachments(m.museRawMeta);
                 return `
                 <article class="mm-msg ${escapeHtml(m.direction)}">
                   <div class="mm-msg-head">
@@ -1238,7 +1471,10 @@ function renderPanelHtml() {
                       <strong>#${idx + 1} ${escapeHtml(directionLabel(m.direction))}</strong>
                       <span style="color:var(--muted,#64748b);margin-left:6px;">${escapeHtml(m.fromName ? `${m.fromName} <${m.fromEmail}>` : m.fromEmail)}</span>
                     </div>
-                    <span style="color:var(--muted,#64748b);">${escapeHtml(fmtTime(m.sentAt))}</span>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      ${hasHtml ? `<button type="button" class="btn nf-xs-btn" data-toggle-html="${escapeHtml(m.id)}">${renderHtmlMode ? "切换纯文本" : "HTML 净化视图"}</button>` : ""}
+                      <span style="color:var(--muted,#64748b);">${escapeHtml(fmtTime(m.sentAt))}</span>
+                    </div>
                   </div>
                   ${m.museRuleName || m.museDecision ? `
                     <div class="mm-msg-rule" ${String(m.museRuleName || "").includes("代回") ? `style="background:#fffbeb;border-left:3px solid #f59e0b;color:#92400e;"` : ""}>
@@ -1246,7 +1482,18 @@ function renderPanelHtml() {
                     </div>
                   ` : ""}
                   <div class="mm-msg-subject">${escapeHtml(m.subject)}</div>
-                  <div class="mm-msg-body">${escapeHtml(m.bodyText || "(空正文)")}</div>
+                  ${renderHtmlMode
+                    ? `<div class="mm-msg-html">${sanitizeEmailHtml(m.bodyHtml || "")}</div>`
+                    : `<div class="mm-msg-body">${escapeHtml(m.bodyText || "(空正文)")}</div>`
+                  }
+                  ${attachments.length ? `
+                    <div class="mm-attachments">
+                      ${attachments.map((att) => att.url
+                        ? `<a class="mm-att-chip" href="${escapeHtml(att.url)}" target="_blank" rel="noopener noreferrer">📎 ${escapeHtml(att.filename)}${att.size ? ` (${Math.max(1, Math.round(att.size / 1024))}KB)` : ""}</a>`
+                        : `<span class="mm-att-chip">📎 ${escapeHtml(att.filename)}${att.size ? ` (${Math.max(1, Math.round(att.size / 1024))}KB)` : ""}</span>`
+                      ).join("")}
+                    </div>
+                  ` : ""}
                   ${showZh ? `
                     <div class="mm-msg-zh">
                       <div class="mm-msg-zh-head">
@@ -1470,8 +1717,30 @@ function bindMuseEvents() {
     }
   });
 
+  qs<HTMLButtonElement>("#mmOpsBtn")?.addEventListener("click", () => {
+    void openSyncOpsModal();
+  });
+
   qs<HTMLButtonElement>("#mmConfigBtn")?.addEventListener("click", () => {
     void openMuseConfigModal();
+  });
+
+  qs<HTMLButtonElement>("#mmLoadMoreSentBtn")?.addEventListener("click", async () => {
+    mmState.sentLimit = Math.min(mmState.sentLimit + 200, 2000);
+    await fetchOutboxAndSent();
+    renderPanelHtml();
+  });
+
+  qs<HTMLElement>("#muse-mail")?.querySelectorAll<HTMLButtonElement>("[data-toggle-html]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const msgId = btn.dataset.toggleHtml || "";
+      if (!msgId) return;
+      const msg = mmState.activeMessages.find((m) => m.id === msgId);
+      const looksRaw = msg ? /<(html|body|table|div|p|br)\b/i.test(msg.bodyText || "") : false;
+      const cur = mmState.showHtmlByMsgId[msgId] ?? looksRaw;
+      mmState.showHtmlByMsgId[msgId] = !cur;
+      renderPanelHtml();
+    });
   });
 
   qs<HTMLButtonElement>("#mmSimulateBtn")?.addEventListener("click", async () => {
@@ -1485,13 +1754,32 @@ function bindMuseEvents() {
     }
   });
 
-  qs<HTMLInputElement>("#mmSearchInput")?.addEventListener("change", (e) => {
-    mmState.filterQuery = (e.target as HTMLInputElement).value.trim();
-    void renderMuseMail();
+  const searchInput = qs<HTMLInputElement>("#mmSearchInput");
+  searchInput?.addEventListener("input", (e) => {
+    const nextVal = (e.target as HTMLInputElement).value.trim();
+    if (mmSearchDebounceTimer !== null) window.clearTimeout(mmSearchDebounceTimer);
+    mmSearchDebounceTimer = window.setTimeout(() => {
+      if (mmState.filterQuery !== nextVal) {
+        mmState.filterQuery = nextVal;
+        void renderMuseMail();
+      }
+    }, 350);
+  });
+  searchInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      if (mmSearchDebounceTimer !== null) window.clearTimeout(mmSearchDebounceTimer);
+      mmState.filterQuery = (e.target as HTMLInputElement).value.trim();
+      void renderMuseMail();
+    }
   });
 
   qs<HTMLSelectElement>("#mmMailboxFilter")?.addEventListener("change", (e) => {
     mmState.filterMailbox = (e.target as HTMLSelectElement).value;
+    void renderMuseMail();
+  });
+
+  qs<HTMLSelectElement>("#mmOwnerFilter")?.addEventListener("change", (e) => {
+    mmState.filterOwner = (e.target as HTMLSelectElement).value;
     void renderMuseMail();
   });
 
@@ -1505,11 +1793,31 @@ function bindMuseEvents() {
     void renderMuseMail();
   });
 
+  qs<HTMLInputElement>("#mmDateFrom")?.addEventListener("change", (e) => {
+    mmState.filterDateFrom = (e.target as HTMLInputElement).value;
+    void renderMuseMail();
+  });
+
+  qs<HTMLInputElement>("#mmDateTo")?.addEventListener("change", (e) => {
+    mmState.filterDateTo = (e.target as HTMLInputElement).value;
+    void renderMuseMail();
+  });
+
+  qs<HTMLButtonElement>("#mmUnreadFilter")?.addEventListener("click", () => {
+    mmState.filterUnreadOnly = !mmState.filterUnreadOnly;
+    void renderMuseMail();
+  });
+
   qs<HTMLElement>("#mmThreadList")?.querySelectorAll<HTMLElement>("[data-thread-id]").forEach((el) => {
     el.addEventListener("click", async () => {
       const id = el.dataset.threadId || "";
       if (!id) return;
       mmState.selectedThreadId = id;
+      const target = mmState.threads.find((t) => t.id === id);
+      if (target && target.unreadCount > 0) {
+        target.unreadCount = 0;
+        void api(`/api/muse-mail/threads/${encodeURIComponent(id)}/read`, { method: "POST" }).catch(() => undefined);
+      }
       await fetchThreadDetail(id);
       renderPanelHtml();
     });

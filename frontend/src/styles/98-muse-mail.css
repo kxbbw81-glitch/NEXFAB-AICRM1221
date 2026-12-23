@@ -257,3 +257,78 @@
   color: var(--muted, #475569);
   white-space: nowrap;
 }
+
+/* === P2-7: 日期/未读筛选、安全 HTML 渲染、附件条与观测弹窗 === */
+#muse-mail .mm-filters input[type="date"] {
+  height: 34px;
+  font-size: 12px;
+  padding: 0 8px;
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--ink, #0f172a);
+}
+#muse-mail .mm-badge.unread {
+  background: #2563eb;
+  color: #fff;
+  font-size: 10.5px;
+  padding: 1px 6px;
+}
+#muse-mail .mm-thread-item.has-unread {
+  border-left: 3px solid #2563eb;
+}
+#muse-mail .mm-msg-html {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink, #1e293b);
+  overflow-x: auto;
+  word-break: break-word;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+}
+#muse-mail .mm-msg-html img {
+  max-width: 100%;
+  height: auto;
+}
+#muse-mail .mm-msg-html table {
+  max-width: 100%;
+  border-collapse: collapse;
+}
+#muse-mail .mm-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+#muse-mail .mm-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  font-size: 11.5px;
+  color: #334155;
+  text-decoration: none;
+}
+#muse-mail .mm-att-chip:hover {
+  background: #e2e8f0;
+}
+.mm-ops-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.mm-ops-kpi {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: #f8fafc;
+  display: grid;
+  gap: 2px;
+}
+.mm-ops-kpi span { font-size: 11px; color: #64748b; }
+.mm-ops-kpi b { font-size: 17px; color: #0f172a; font-variant-numeric: tabular-nums; }
