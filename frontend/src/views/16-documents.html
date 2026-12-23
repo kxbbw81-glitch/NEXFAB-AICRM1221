@@ -9,6 +9,8 @@
             </div>
           </div>
           <div class="fc-metrics" id="fcMetrics"></div>
+          <!-- === CUSTOM: Enterprise Unified Categorized File Archive Vault === -->
+          <div id="archiveVaultMount"></div>
           <section class="panel fc-panel">
             <div class="fc-tabs" id="fcTabs">
               <button type="button" data-fc-tab="active" class="is-active">全部文件</button>
@@ -49,7 +51,7 @@
         <div class="view" id="documents">
           <div class="page-head">
             <div><h1>单据生成平台</h1></div>
-            <div class="head-actions"><button class="btn" id="documentDefaultsViewButton">默认配置</button><button class="btn" id="documentHistoryViewButton">历史单据</button><button class="btn" id="quoteHistoryViewButton">报价历史</button><button class="btn" id="documentImportButton">导入分析</button><button class="btn" id="documentOcrButton">OCR识别</button><button class="btn" id="newDocumentButton">新建单据</button><button class="btn" id="saveDocumentButton">保存配置</button><button class="btn" id="advancedExcelButton">高级 Excel</button><button class="btn" id="exportDocumentWordButton">导出 Word</button><button class="btn primary" id="exportDocumentPdfButton">导出 PDF</button><button class="btn" id="planetViewButton">星球视图</button></div>
+            <div class="head-actions"><button class="btn" id="archiveCurrentDocButton" title="将当前单证永久归档到 01_单证归档 对应分类目录">📦 永久归档</button><button class="btn" id="documentDefaultsViewButton">默认配置</button><button class="btn" id="documentHistoryViewButton">历史单据</button><button class="btn" id="quoteHistoryViewButton">报价历史</button><button class="btn" id="documentImportButton">导入分析</button><button class="btn" id="documentOcrButton">OCR识别</button><button class="btn" id="newDocumentButton">新建单据</button><button class="btn" id="saveDocumentButton">保存配置</button><button class="btn" id="advancedExcelButton">高级 Excel</button><button class="btn" id="exportDocumentWordButton">导出 Word</button><button class="btn primary" id="exportDocumentPdfButton">导出 PDF</button><button class="btn" id="planetViewButton">星球视图</button></div>
           </div>
           <div class="planet-view" id="planet-view" hidden>
             <button class="planet-close-button" id="planetCloseButton" type="button" aria-label="关闭单证星球">← 返回单据</button>

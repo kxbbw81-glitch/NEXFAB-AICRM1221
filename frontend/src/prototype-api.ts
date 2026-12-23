@@ -168,6 +168,7 @@ import { renderDataScreen } from "./modules/data-screen";
 import { renderTradeTools } from "./modules/trade-tools";
 import { openDocumentCenterWithType, renderDocCenterBridge, type CoreDocType } from "./modules/doc-center-bridge";
 import { renderEmailSettingsSection } from "./modules/email-settings";
+import { renderArchiveVault } from "./modules/archive-vault";
 import { bindLoginFiveRoleChips, renderFollowupChecklist, renderNexfabWorkbenchBanner } from "./modules/nexfab-workbench";
 import { renderSamples } from "./modules/samples";
 import { renderRepurchase } from "./modules/repurchase";
@@ -4819,6 +4820,9 @@ export function activateNavView(view: string, after?: () => void) {
   }
   if (view === "settings") {
     void renderEmailSettingsSection();
+  }
+  if (view === "file-center") {
+    void renderArchiveVault();
   }
   if (view === "followup-checklist") {
     void renderFollowupChecklist();

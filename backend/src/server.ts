@@ -61,6 +61,7 @@ import { registerFinanceModelRoutes } from "./routes/finance-model.js";
 import { registerWorkbenchCommandRoutes } from "./routes/workbench-command.js";
 import { registerDataScreenRoutes } from "./routes/data-screen.js";
 import { registerDocCenterBridgeRoutes } from "./routes/doc-center-bridge.js";
+import { registerArchiveVaultRoutes } from "./routes/archive-vault.js";
 // === CUSTOM END: finance-model ===
 import { registerTdsQaRoutes } from "./routes/tds-qa.js";
 // === CUSTOM END: muse-mail ===
@@ -116,6 +117,7 @@ registerFinanceModelRoutes(app);
 registerWorkbenchCommandRoutes(app);
 registerDataScreenRoutes(app);
 registerDocCenterBridgeRoutes(app);
+registerArchiveVaultRoutes(app);
 // === CUSTOM END: finance-model ===
 registerTdsQaRoutes(app);
 // === CUSTOM END: muse-mail ===

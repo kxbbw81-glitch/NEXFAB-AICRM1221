@@ -6,6 +6,7 @@ import { getMuseMailRepository } from "../mysql-store/muse-mail.js";
 import { asyncRoute } from "../server-core.js";
 import { getStore } from "../store.js";
 import type { TradeDocument } from "../types.js";
+import { saveBufferToArchive } from "./archive-vault.js";
 
 export type CoreDocType = "QUOTATION" | "PI" | "CONTRACT" | "CI" | "PL";
 
@@ -271,6 +272,29 @@ export function registerDocCenterBridgeRoutes(app: Express) {
 
     store.tradeDocuments.unshift(newDoc);
     await store.persist().catch(() => undefined);
-    res.json({ ok: true, document: newDoc, linkedQuoteNo: quoteCode });
+
+    // 自动永久归档一份到 01_单证归档/{类型}/{YYYY-MM}/
+    const subFolderMap: Record<CoreDocType, string> = {
+      QUOTATION: "QT_报价单",
+      PI: "PI_形式发票",
+      CONTRACT: "SC_销售合同",
+      CI: "CI_商业发票",
+      PL: "PL_装箱单"
+    };
+    const rowsHtml = newDoc.items.map((it, i) => `<tr><td>${i + 1}</td><td>${it.product}</td><td>${it.model}</td><td>${it.quantity} ${it.unit}</td><td>${docType === "PL" ? "-" : `$${it.unitPrice.toFixed(2)}`}</td><td>${it.weightKg}kg</td><td>${it.packageCount}</td></tr>`).join("");
+    const snap = `<!doctype html><html><head><meta charset="utf-8"><title>${newDoc.number}</title><style>body{font-family:Arial,sans-serif;padding:24px;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #94a3b8;padding:6px;}</style></head><body><h2>${newDoc.title} (${newDoc.number})</h2><p>Buyer: ${newDoc.buyer} | Date: ${newDoc.issueDate}</p><table><thead><tr><th>#</th><th>Product</th><th>Model</th><th>Qty</th><th>Price</th><th>Weight</th><th>Pkgs</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
+    const archived = await saveBufferToArchive({
+      category: "documents",
+      subFolder: subFolderMap[docType],
+      entityName: company,
+      refNo: newDoc.number,
+      originalName: `${newDoc.number}_${company}.html`,
+      mimeType: "text/html; charset=utf-8",
+      buffer: Buffer.from(snap, "utf8"),
+      notes: `邮件触发自动出单并归档 (${docType})`,
+      user
+    }).catch(() => null);
+
+    res.json({ ok: true, document: newDoc, linkedQuoteNo: quoteCode, archivePath: archived?.relativePath || "" });
   }));
 }

@@ -131,6 +131,24 @@ export async function generateDocumentFromTrigger(params: {
 }
 
 export async function renderDocCenterBridge(highlightType?: CoreDocType): Promise<void> {
+  const archiveBtn = qs<HTMLButtonElement>("#archiveCurrentDocButton");
+  if (archiveBtn && !archiveBtn.dataset.boundArchive) {
+    archiveBtn.dataset.boundArchive = "1";
+    archiveBtn.addEventListener("click", async () => {
+      const docId = state.selectedDocumentId || state.tradeDocuments[0]?.id || "";
+      if (!docId) { toast("请先选择或新建一份单证"); return; }
+      try {
+        const res = await api<{ ok: boolean; record: { relativePath: string } }>("/api/archive-vault/archive-document", {
+          method: "POST",
+          body: JSON.stringify({ documentId: docId })
+        });
+        toast(`已永久归档至：${res.record.relativePath}`);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "归档失败");
+      }
+    });
+  }
+
   const host = qs<HTMLElement>("#docCenterBridgeMount");
   if (!host) return;
   try {
