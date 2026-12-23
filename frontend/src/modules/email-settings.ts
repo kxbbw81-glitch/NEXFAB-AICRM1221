@@ -90,6 +90,7 @@ const esState = {
   museConfig: null as MuseConfig | null,
   selectedMuseAccId: "default",
   showAddMailbox: false,
+  editingMailboxId: "",
   showAddMuseAcc: false,
   showAddRule: false
 };
@@ -123,70 +124,80 @@ function draw(host: HTMLElement) {
   const sampleMailbox = selectedAcc?.mailboxes?.[0] || esState.mailboxes[0]?.email || "xuwei@nexfab3d.com";
   const baseUrl = window.location.origin;
 
+  const editingMbx = esState.editingMailboxId
+    ? esState.mailboxes.find((m) => m.id === esState.editingMailboxId) || null
+    : null;
+  const formMbxPreset = editingMbx
+    ? (esState.presets.find((p) => p.id === editingMbx.provider) || esState.presets[0])
+    : esState.presets[0];
+
   const mailboxesTabHtml = `
     <div style="display:grid;gap:12px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div style="font-size:12px;color:var(--muted,#64748b);">
-          已配置 <b>${esState.mailboxes.length}</b> 个企业邮箱（含默认内置的 10 个 NexFab Hostinger 账号）；支持随时新增并一键套用 10 大常用邮箱服务商 SMTP/IMAP 参数。
+          已配置 <b>${esState.mailboxes.length}</b> 个企业邮箱（含默认内置的 10 个 NexFab Hostinger 账号）；支持随时新增、点击「编辑」修改 SMTP/IMAP 与密码，并一键套用 10 大常用邮箱服务商参数。
         </div>
         <button type="button" class="btn primary" id="esToggleAddMbx">${esState.showAddMailbox ? "收起表单" : "+ 添加邮箱账号"}</button>
       </div>
 
-      ${esState.showAddMailbox ? `
+      ${(esState.showAddMailbox || editingMbx) ? `
         <div class="mm-cfg-form" id="esAddMbxForm">
+          <div style="font-weight:700;font-size:13px;color:#0f172a;">
+            ${editingMbx ? `✏️ 编辑邮箱账号：${escapeHtml(editingMbx.email)}` : "➕ 添加新邮箱账号"}
+          </div>
           <div class="mm-cfg-form-grid">
             <label>
               <span>选择邮箱服务商（自动填入 SMTP / IMAP）</span>
               <select id="esMbxProvider">
-                ${esState.presets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("")}
+                ${esState.presets.map((p) => `<option value="${escapeHtml(p.id)}" ${(editingMbx ? editingMbx.provider : esState.presets[0]?.id) === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
               </select>
             </label>
             <label>
               <span>邮箱用途</span>
               <select id="esMbxPurpose">
-                <option value="customer_reply">客户回复主号</option>
-                <option value="prospecting">获客开发信</option>
-                <option value="official">官方总邮箱</option>
-                <option value="fulfillment">样品 / 售后跟进</option>
+                <option value="customer_reply" ${(editingMbx?.purpose || "customer_reply") === "customer_reply" ? "selected" : ""}>客户回复主号</option>
+                <option value="prospecting" ${editingMbx?.purpose === "prospecting" ? "selected" : ""}>获客开发信</option>
+                <option value="official" ${editingMbx?.purpose === "official" ? "selected" : ""}>官方总邮箱</option>
+                <option value="fulfillment" ${editingMbx?.purpose === "fulfillment" ? "selected" : ""}>样品 / 售后跟进</option>
               </select>
             </label>
             <label>
               <span>邮箱地址 *</span>
-              <input type="text" id="esMbxEmail" placeholder="例如：sales@nexfab3d.com" />
+              <input type="text" id="esMbxEmail" value="${escapeHtml(editingMbx?.email || "")}" ${editingMbx ? "readonly style=\"background:#f1f5f9;\"" : ""} placeholder="例如：sales@nexfab3d.com" />
             </label>
             <label>
               <span>发件人显示名</span>
-              <input type="text" id="esMbxName" placeholder="例如：Alex | NexFab" />
+              <input type="text" id="esMbxName" value="${escapeHtml(editingMbx?.displayName || "")}" placeholder="例如：Alex | NexFab" />
             </label>
             <label>
               <span>SMTP 服务器</span>
-              <input type="text" id="esMbxSmtpHost" value="${escapeHtml(esState.presets[0]?.smtpHost || "smtp.hostinger.com")}" />
+              <input type="text" id="esMbxSmtpHost" value="${escapeHtml(editingMbx?.smtpHost || formMbxPreset?.smtpHost || "smtp.hostinger.com")}" />
             </label>
             <label>
               <span>SMTP 端口（SSL）</span>
-              <input type="text" id="esMbxSmtpPort" value="${esState.presets[0]?.smtpPort || 465}" />
+              <input type="text" id="esMbxSmtpPort" value="${editingMbx?.smtpPort || formMbxPreset?.smtpPort || 465}" />
             </label>
             <label>
               <span>IMAP 服务器</span>
-              <input type="text" id="esMbxImapHost" value="${escapeHtml(esState.presets[0]?.imapHost || "imap.hostinger.com")}" />
+              <input type="text" id="esMbxImapHost" value="${escapeHtml(editingMbx?.imapHost || formMbxPreset?.imapHost || "imap.hostinger.com")}" />
             </label>
             <label>
               <span>IMAP 端口（SSL）</span>
-              <input type="text" id="esMbxImapPort" value="${esState.presets[0]?.imapPort || 993}" />
+              <input type="text" id="esMbxImapPort" value="${editingMbx?.imapPort || formMbxPreset?.imapPort || 993}" />
             </label>
             <label>
-              <span>邮箱密码 / 客户端授权码（选填，服务端保存）</span>
-              <input type="password" id="esMbxPass" autocomplete="new-password" placeholder="留空表示通过 HostingerCLI / Muse 授权" />
+              <span>邮箱密码 / 客户端授权码（${editingMbx?.hasPassword ? "已配置，留空保持不变" : "选填，服务端保存"}）</span>
+              <input type="password" id="esMbxPass" autocomplete="new-password" placeholder="${editingMbx?.hasPassword ? "留空保持原密码，输入新值则覆盖" : "留空表示通过 HostingerCLI / Muse 授权"}" />
             </label>
             <label>
               <span>备注说明</span>
-              <input type="text" id="esMbxNotes" placeholder="如：欧洲区开发信专用" />
+              <input type="text" id="esMbxNotes" value="${escapeHtml(editingMbx?.notes || "")}" placeholder="如：欧洲区开发信专用" />
             </label>
           </div>
-          <div id="esPresetTip" class="mm-cfg-hint">提示：${escapeHtml(esState.presets[0]?.tip || "")}</div>
+          <div id="esPresetTip" class="mm-cfg-hint">提示：${escapeHtml(formMbxPreset?.tip || "")}</div>
           <div style="display:flex;justify-content:flex-end;gap:8px;">
             <button type="button" class="btn" id="esCancelAddMbx">取消</button>
-            <button type="button" class="btn primary" id="esSubmitAddMbx">确认添加邮箱</button>
+            <button type="button" class="btn primary" id="esSubmitAddMbx">${editingMbx ? "保存修改" : "确认添加邮箱"}</button>
           </div>
         </div>
       ` : ""}
@@ -223,6 +234,7 @@ function draw(host: HTMLElement) {
                   </td>
                   <td><span class="mm-badge ${m.enabled ? "grade-A" : "paused"}">${m.enabled ? "启用中" : "已停用"}</span></td>
                   <td style="text-align:right;white-space:nowrap;">
+                    <button type="button" class="btn nf-xs-btn" data-es-edit-mbx="${escapeHtml(m.id)}">编辑</button>
                     <button type="button" class="btn nf-xs-btn" data-es-toggle-mbx="${escapeHtml(m.id)}" data-next="${m.enabled ? "0" : "1"}">${m.enabled ? "停用" : "启用"}</button>
                     <button type="button" class="btn btn-ghost danger nf-xs-btn" data-es-del-mbx="${escapeHtml(m.id)}">删除</button>
                   </td>
@@ -377,12 +389,22 @@ function bindEvents(host: HTMLElement) {
 
   // Tab 1: Mailboxes
   qs<HTMLButtonElement>("#esToggleAddMbx", host)?.addEventListener("click", () => {
+    esState.editingMailboxId = "";
     esState.showAddMailbox = !esState.showAddMailbox;
     draw(host);
   });
   qs<HTMLButtonElement>("#esCancelAddMbx", host)?.addEventListener("click", () => {
     esState.showAddMailbox = false;
+    esState.editingMailboxId = "";
     draw(host);
+  });
+  host.querySelectorAll<HTMLButtonElement>("[data-es-edit-mbx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      esState.editingMailboxId = btn.dataset.esEditMbx || "";
+      esState.showAddMailbox = false;
+      draw(host);
+      qs<HTMLElement>("#esAddMbxForm", host)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
   });
   qs<HTMLSelectElement>("#esMbxProvider", host)?.addEventListener("change", (e) => {
     const pid = (e.target as HTMLSelectElement).value;
@@ -399,28 +421,39 @@ function bindEvents(host: HTMLElement) {
   qs<HTMLButtonElement>("#esSubmitAddMbx", host)?.addEventListener("click", async () => {
     const email = qs<HTMLInputElement>("#esMbxEmail", host)?.value.trim() || "";
     if (!email || !email.includes("@")) { toast("请填写有效的邮箱地址"); return; }
+    const payload = {
+      email,
+      displayName: qs<HTMLInputElement>("#esMbxName", host)?.value.trim() || "",
+      provider: qs<HTMLSelectElement>("#esMbxProvider", host)?.value || "hostinger",
+      purpose: qs<HTMLSelectElement>("#esMbxPurpose", host)?.value || "customer_reply",
+      smtpHost: qs<HTMLInputElement>("#esMbxSmtpHost", host)?.value.trim() || "",
+      smtpPort: Number(qs<HTMLInputElement>("#esMbxSmtpPort", host)?.value || 465),
+      imapHost: qs<HTMLInputElement>("#esMbxImapHost", host)?.value.trim() || "",
+      imapPort: Number(qs<HTMLInputElement>("#esMbxImapPort", host)?.value || 993),
+      password: qs<HTMLInputElement>("#esMbxPass", host)?.value.trim() || "",
+      notes: qs<HTMLInputElement>("#esMbxNotes", host)?.value.trim() || ""
+    };
     try {
-      const res = await api<{ mailboxes: CompanyMailbox[] }>("/api/settings/mailboxes", {
-        method: "POST",
-        body: JSON.stringify({
-          email,
-          displayName: qs<HTMLInputElement>("#esMbxName", host)?.value.trim() || "",
-          provider: qs<HTMLSelectElement>("#esMbxProvider", host)?.value || "hostinger",
-          purpose: qs<HTMLSelectElement>("#esMbxPurpose", host)?.value || "customer_reply",
-          smtpHost: qs<HTMLInputElement>("#esMbxSmtpHost", host)?.value.trim() || "",
-          smtpPort: Number(qs<HTMLInputElement>("#esMbxSmtpPort", host)?.value || 465),
-          imapHost: qs<HTMLInputElement>("#esMbxImapHost", host)?.value.trim() || "",
-          imapPort: Number(qs<HTMLInputElement>("#esMbxImapPort", host)?.value || 993),
-          password: qs<HTMLInputElement>("#esMbxPass", host)?.value.trim() || "",
-          notes: qs<HTMLInputElement>("#esMbxNotes", host)?.value.trim() || ""
-        })
-      });
-      esState.mailboxes = res.mailboxes || [];
-      esState.showAddMailbox = false;
-      toast(`已添加邮箱账号 ${email}`);
+      if (esState.editingMailboxId) {
+        const res = await api<{ mailboxes: CompanyMailbox[] }>(`/api/settings/mailboxes/${encodeURIComponent(esState.editingMailboxId)}`, {
+          method: "PUT",
+          body: JSON.stringify(payload)
+        });
+        esState.mailboxes = res.mailboxes || [];
+        esState.editingMailboxId = "";
+        toast(`已保存邮箱 ${email} 的修改`);
+      } else {
+        const res = await api<{ mailboxes: CompanyMailbox[] }>("/api/settings/mailboxes", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+        esState.mailboxes = res.mailboxes || [];
+        esState.showAddMailbox = false;
+        toast(`已添加邮箱账号 ${email}`);
+      }
       draw(host);
     } catch (err) {
-      toast(err instanceof Error ? err.message : "添加邮箱失败");
+      toast(err instanceof Error ? err.message : "保存邮箱失败");
     }
   });
   host.querySelectorAll<HTMLButtonElement>("[data-es-toggle-mbx]").forEach((btn) => {
