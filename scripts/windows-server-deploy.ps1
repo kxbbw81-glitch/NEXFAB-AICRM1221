@@ -65,6 +65,19 @@ try {
   $currentLockHash = if (Test-Path $lockFile) { (Get-FileHash -Algorithm SHA256 -Path $lockFile).Hash } else { "" }
   $savedLockHash = if (Test-Path $lockStamp) { (Get-Content -Raw $lockStamp).Trim() } else { "" }
 
+  # If staging node_modules was wiped, seed from existing production app\node_modules to avoid Windows EPERM symlink churn
+  $prodNodeModules = Join-Path $appDir "node_modules"
+  if ((-not (Test-Path $tscBin) -or -not (Test-Path $viteBin)) -and (Test-Path (Join-Path $prodNodeModules ".bin\tsc.cmd"))) {
+    Write-Log "Seeding staging node_modules from existing production app\node_modules..."
+    Invoke-External -Description "Seed staging node_modules" -MaxSuccessCode 7 -Command {
+      & robocopy.exe $prodNodeModules (Join-Path $SourceDir "node_modules") /E /SL /R:1 /W:1 /MT:16 /NFL /NDL /NJH /NJS /NP
+    }
+    if ($currentLockHash -and (Test-Path $tscBin) -and (Test-Path $viteBin)) {
+      Set-Content -Path $lockStamp -Value $currentLockHash -Encoding ASCII -ErrorAction SilentlyContinue
+      $savedLockHash = $currentLockHash
+    }
+  }
+
   if ((Test-Path $tscBin) -and (Test-Path $viteBin) -and $currentLockHash -and ($currentLockHash -eq $savedLockHash)) {
     Write-Log "Root node_modules & package-lock.json unchanged, skipping Root npm install."
   } else {
