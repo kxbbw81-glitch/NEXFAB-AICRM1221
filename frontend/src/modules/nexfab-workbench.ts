@@ -339,6 +339,15 @@ interface MailOverviewMini {
     gradeACount: number;
     suggestTakeoverCount: number;
     totalMuseReplies: number;
+    inboxPendingCount?: number;
+    todayActive?: number;
+  };
+  syncStatus?: {
+    online?: boolean;
+    syncRunning?: boolean;
+    lastHeartbeatAt?: string;
+    pendingOutboxCount?: number;
+    failedOutboxCount?: number;
   };
   threads?: Array<{
     id: string;
@@ -346,6 +355,7 @@ interface MailOverviewMini {
     customerEmail: string;
     mailbox: string;
     intentGrade: string;
+    takeoverStatus?: string;
     messageCount: number;
     inboundCount?: number;
     museReplyCount?: number;
@@ -359,7 +369,8 @@ interface MailOverviewMini {
 
 const wbBetaState = {
   previewRole: "" as "" | FiveRoleCode,
-  countryCode: (localStorage.getItem("nexfab_wb_country") || "US") as string
+  countryCode: (localStorage.getItem("nexfab_wb_country") || "US") as string,
+  mailAlertTab: "overdue24h" as "overdue24h" | "todayNew" | "askQuote" | "silent7d"
 };
 
 function getRoleCustomContent(
@@ -698,6 +709,50 @@ export async function renderLegacyNexfabWorkbenchBannerUnused(): Promise<void> {
   const diag = computeMailDiagnosis(allMailThreads, customers, briefRes?.overview?.activeSamplesCount ?? m?.testingSamplesCount ?? 0);
   const pctOf = (n: number) => `${Math.min(100, Math.round((n / Math.max(1, diag.totalClients)) * 100))}%`;
 
+  // 邮件协同 6 维度精细提醒队列 + 侧边栏未回角标同步
+  const nowMs = Date.now();
+  const DECLINE_MAIL_RE = /(not interested|no thank|no need|don.?t need|already have|existing supplier|unsubscribe|stop email|pass for now|婉拒|不需要)/i;
+  const ASK_QUOTE_RE = /(price|quote|quotation|pricelist|price list|proforma|\bpi\b|sample|moq|ddp|fob|cif|cost|offer|报价|样品|单价)/i;
+  const hoursSince = (iso?: string) => {
+    const ts = iso ? Date.parse(iso) : NaN;
+    return Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 3600_000) : 999;
+  };
+  const fmtWaitLabel = (iso?: string, prefix = "已等") => {
+    const h = hoursSince(iso);
+    if (h < 1) return "刚刚";
+    if (h < 24) return `${prefix} ${Math.round(h)}h`;
+    return `${prefix} ${Math.floor(h / 24)}天`;
+  };
+
+  const overdue24hList = allMailThreads.filter((t) => t.lastDirection === "inbound" && hoursSince(t.lastMessageAt) >= 24 && !DECLINE_MAIL_RE.test(`${t.subjectLatest || ""} ${t.snippetLatest || ""}`));
+  const todayNewList = allMailThreads.filter((t) => t.lastDirection === "inbound" && hoursSince(t.lastMessageAt) < 24);
+  const askQuoteList = allMailThreads.filter((t) => !DECLINE_MAIL_RE.test(`${t.subjectLatest || ""} ${t.snippetLatest || ""}`) && ASK_QUOTE_RE.test(`${t.subjectLatest || ""} ${t.snippetLatest || ""}`));
+  const silent7dList = allMailThreads.filter((t) => t.lastDirection !== "inbound" && hoursSince(t.lastMessageAt) >= 24 * 7 && !DECLINE_MAIL_RE.test(`${t.subjectLatest || ""} ${t.snippetLatest || ""}`));
+
+  const syncSt = mailRes?.syncStatus;
+  const outboxFailed = syncSt?.failedOutboxCount ?? 0;
+  const outboxPending = syncSt?.pendingOutboxCount ?? 0;
+  const syncOnline = syncSt?.online !== false;
+
+  // 同步更新左侧导航「邮件协同」未回角标
+  const navMailBadge = qs<HTMLElement>("#museMailNavBadge");
+  if (navMailBadge) {
+    const badgeNum = diag.pendingReply;
+    if (badgeNum > 0) {
+      navMailBadge.textContent = badgeNum > 99 ? "99+" : String(badgeNum);
+      navMailBadge.hidden = false;
+      navMailBadge.title = `待回复 ${badgeNum} 家 · 超24h未回 ${overdue24hList.length} 家 · 今日新来信 ${todayNewList.length} 家`;
+    } else {
+      navMailBadge.hidden = true;
+    }
+  }
+
+  const activeMailList =
+    wbBetaState.mailAlertTab === "todayNew" ? todayNewList :
+    wbBetaState.mailAlertTab === "askQuote" ? askQuoteList :
+    wbBetaState.mailAlertTab === "silent7d" ? silent7dList :
+    overdue24hList;
+
   const countryOptionsHtml = Object.entries(COUNTRY_HOLIDAYS).map(([code, item]) =>
     `<option value="${code}" ${code === wbBetaState.countryCode ? "selected" : ""}>${item.label}</option>`
   ).join("");
@@ -761,6 +816,42 @@ export async function renderLegacyNexfabWorkbenchBannerUnused(): Promise<void> {
             </button>
           `).join("")}
         </div>
+      </div>
+
+      <!-- 2.5 邮件协同 6 维度实时提醒条（工作台首屏强提醒） -->
+      <div class="nf-mail-alert-strip" aria-label="邮件协同实时提醒">
+        <button type="button" class="nf-mail-alert-chip ${overdue24hList.length > 0 ? "tone-red" : "tone-green"}" data-nf-mail-tab="overdue24h">
+          ${overdue24hList.length > 0 ? `<i class="nf-pulse-dot" aria-hidden="true"></i>` : ""}
+          <div class="nf-ma-top"><span>🔴 超24h未回复</span><span>防流失</span></div>
+          <div class="nf-ma-val">${overdue24hList.length} 家</div>
+          <div class="nf-ma-sub">客户已来信超 24 小时</div>
+        </button>
+        <button type="button" class="nf-mail-alert-chip tone-blue" data-nf-mail-tab="todayNew">
+          <div class="nf-ma-top"><span>🆕 24h新来信</span><span>抢响应</span></div>
+          <div class="nf-ma-val">${todayNewList.length} 家</div>
+          <div class="nf-ma-sub">今日新回信优先跟进</div>
+        </button>
+        <button type="button" class="nf-mail-alert-chip tone-amber" data-nf-jump="muse-mail">
+          <div class="nf-ma-top"><span>🔥 待人工接管</span><span>Muse刹车</span></div>
+          <div class="nf-ma-val">${hotTakeover} 位</div>
+          <div class="nf-ma-sub">高意向建议业务员接手</div>
+        </button>
+        <button type="button" class="nf-mail-alert-chip tone-purple" data-nf-mail-tab="askQuote">
+          <div class="nf-ma-top"><span>📄 要报价·PI·样</span><span>高转化</span></div>
+          <div class="nf-ma-val">${askQuoteList.length} 家</div>
+          <div class="nf-ma-sub">明确询价或要价目表</div>
+        </button>
+        <button type="button" class="nf-mail-alert-chip tone-amber" data-nf-mail-tab="silent7d">
+          <div class="nf-ma-top"><span>⏱️ 7天沉默客户</span><span>二次激活</span></div>
+          <div class="nf-ma-val">${silent7dList.length} 家</div>
+          <div class="nf-ma-sub">发信超 7 天未回提醒</div>
+        </button>
+        <button type="button" class="nf-mail-alert-chip ${outboxFailed > 0 || !syncOnline ? "tone-red" : outboxPending > 0 ? "tone-amber" : "tone-green"}" data-nf-jump="muse-mail">
+          ${outboxFailed > 0 ? `<i class="nf-pulse-dot" aria-hidden="true"></i>` : ""}
+          <div class="nf-ma-top"><span>📡 10邮箱同步</span><span>${syncOnline ? "在线" : "离线"}</span></div>
+          <div class="nf-ma-val">${outboxFailed > 0 ? `${outboxFailed} 失败` : outboxPending > 0 ? `${outboxPending} 待发` : "正常"}</div>
+          <div class="nf-ma-sub">LM-01 每5分钟自动拉取</div>
+        </button>
       </div>
 
       <!-- 3. 核心 KPI 4 卡行（红涨绿跌 + 7点 Sparkline + 通用徽章） -->
@@ -866,39 +957,37 @@ export async function renderLegacyNexfabWorkbenchBannerUnused(): Promise<void> {
         </div>
       </div>
 
-      <!-- 5. 双列区 B：15 邮箱高意向动态 + AI 经营建议 & 外贸/3D打印资讯推送 -->
+      <!-- 5. 双列区 B：邮件协同急需处理提醒队列 + AI 经营建议 & 外贸/3D打印资讯推送 -->
       <div class="nf-wb-split">
-        <div class="nf-wb-panel">
+        <div class="nf-wb-panel" id="nfWbMailAlertPanel">
           <div class="nf-wb-panel-head">
-            <div class="nf-wb-panel-title"><h3>最新高意向往来邮件（15 邮箱聚合）</h3><span class="nf-mod-badge common">通用</span></div>
+            <div class="nf-wb-panel-title"><h3>邮件协同 · 急需处理提醒队列</h3><span class="nf-mod-badge common">通用</span></div>
             <button type="button" class="btn" style="height:28px;font-size:12px;" data-nf-jump="muse-mail">进入邮件协同 →</button>
           </div>
-          <div class="nf-grade-meta">
-            <span>全库客户分级占比</span>
-            <div class="nf-grade-dots">
-              <span class="nf-grade-dot"><i style="background:#2f6bff"></i>A级 ${gradeA}</span>
-              <span class="nf-grade-dot"><i style="background:#0e7490"></i>B级 ${gradeB}</span>
-              <span class="nf-grade-dot"><i style="background:#ffb81c"></i>C级 ${gradeC}</span>
-            </div>
-          </div>
-          <div class="nf-grade-bar" title="客户分级分布：A级 ${gradeA} / B级 ${gradeB} / C级 ${gradeC}">
-            <div class="nf-grade-seg-a" style="width:${Math.round((gradeA / totalCus) * 100)}%"></div>
-            <div class="nf-grade-seg-b" style="width:${Math.round((gradeB / totalCus) * 100)}%"></div>
-            <div class="nf-grade-seg-c" style="width:${Math.round((gradeC / totalCus) * 100)}%"></div>
+          <div class="nf-mail-tabs">
+            <button type="button" class="nf-mail-tab is-danger ${wbBetaState.mailAlertTab === "overdue24h" ? "is-active" : ""}" data-nf-mail-tab="overdue24h">超24h未回 (${overdue24hList.length})</button>
+            <button type="button" class="nf-mail-tab ${wbBetaState.mailAlertTab === "todayNew" ? "is-active" : ""}" data-nf-mail-tab="todayNew">24h新来信 (${todayNewList.length})</button>
+            <button type="button" class="nf-mail-tab ${wbBetaState.mailAlertTab === "askQuote" ? "is-active" : ""}" data-nf-mail-tab="askQuote">要报价/PI/样 (${askQuoteList.length})</button>
+            <button type="button" class="nf-mail-tab ${wbBetaState.mailAlertTab === "silent7d" ? "is-active" : ""}" data-nf-mail-tab="silent7d">7天沉默 (${silent7dList.length})</button>
           </div>
           <div class="nf-mini-list">
-            ${hotThreads.length ? hotThreads.map((t) => `
-              <div class="nf-mini-row clickable" data-nf-jump="muse-mail">
-                <div style="min-width:0;flex:1;">
-                  <div style="font-weight:700;color:#0c1220;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                    ${escapeHtml(t.company || t.customerEmail)}
-                    <span style="font-weight:400;color:#64748b;margin-left:6px;">(${escapeHtml(t.mailbox)})</span>
+            ${activeMailList.length ? activeMailList.slice(0, 6).map((t) => {
+              const isOver = wbBetaState.mailAlertTab === "overdue24h";
+              const isSilent = wbBetaState.mailAlertTab === "silent7d";
+              const waitTxt = isSilent ? fmtWaitLabel(t.lastMessageAt, "沉默") : fmtWaitLabel(t.lastMessageAt, "已等");
+              return `
+                <div class="nf-mini-row clickable" data-nf-jump="muse-mail">
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-weight:700;color:#0c1220;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                      ${escapeHtml(t.company || t.customerEmail)}
+                      <span style="font-weight:400;color:#64748b;margin-left:6px;">(${escapeHtml(t.mailbox)})</span>
+                    </div>
+                    <div style="font-size:11.5px;color:#5c667a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(t.subjectLatest || "")}</div>
                   </div>
-                  <div style="font-size:11.5px;color:#5c667a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(t.subjectLatest || "")}</div>
+                  <span class="nf-prio ${isOver ? "overdue" : t.intentGrade === "A" ? "high" : "normal"}">${escapeHtml(waitTxt)} · ${t.messageCount}封</span>
                 </div>
-                <span class="nf-prio ${t.intentGrade === "A" ? "high" : "normal"}">${escapeHtml(t.intentGrade || "B")}级 · ${t.messageCount}封</span>
-              </div>
-            `).join("") : `<div style="font-size:12px;color:#64748b;padding:10px 0;">暂无邮件动态</div>`}
+              `;
+            }).join("") : `<div style="font-size:12px;color:#64748b;padding:16px 0;text-align:center;">该分类下暂无待处理邮件提醒。</div>`}
           </div>
         </div>
 
@@ -943,6 +1032,20 @@ export async function renderLegacyNexfabWorkbenchBannerUnused(): Promise<void> {
     wbBetaState.countryCode = val;
     localStorage.setItem("nexfab_wb_country", val);
     void renderNexfabWorkbenchBanner();
+  });
+
+  // 绑定邮件协同提醒条 & 分组 Tab 切换
+  host.querySelectorAll<HTMLButtonElement>("[data-nf-mail-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.nfMailTab as typeof wbBetaState.mailAlertTab;
+      if (!tab) return;
+      wbBetaState.mailAlertTab = tab;
+      void renderNexfabWorkbenchBanner().then(() => {
+        if (btn.classList.contains("nf-mail-alert-chip")) {
+          qs<HTMLElement>("#nfWbMailAlertPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
+    });
   });
 
   // 绑定测试版 5 角色视角切换

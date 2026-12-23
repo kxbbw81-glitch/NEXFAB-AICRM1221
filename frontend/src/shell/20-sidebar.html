@@ -76,7 +76,7 @@
             <span>06 沟通中心</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
-            <button class="nav-secondary-button" data-view="muse-mail" title="邮件协同（15邮箱实时同步 · 收/发件箱 · AI分析）"><span>邮件协同</span></button>
+            <button class="nav-secondary-button nav-secondary-count" data-view="muse-mail" title="邮件协同（10邮箱实时同步 · 收/发件箱 · AI分析）"><span>邮件协同</span><em id="museMailNavBadge" hidden>0</em></button>
             <button class="nav-secondary-button nav-secondary-count" data-view="whatsapp" title="WhatsApp 即刻沟通"><span>WhatsApp</span><em id="waNavUnread" hidden>0</em></button>
           </div>
         </details>
@@ -107,26 +107,40 @@
           </div>
         </details>
 
-        <!-- 09 订单履约 (#854F0B 产品与变现) -->
+        <!-- 09 单证中心 (#854F0B 产品与变现 · 与获客邮件/快速报价单联动) -->
+        <details class="nav-section nf-mod-section" data-nf-module="documents" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#854F0B;">
+          <summary class="nav-section-title">
+            <span class="nf-mod-dot"></span>
+            <span>09 单证中心</span><i class="nav-chevron"></i>
+          </summary>
+          <div class="nav-secondary-grid">
+            <button class="nav-secondary-button" data-view="documents" data-doc-type="QUOTATION" title="正式报价单 (QT)"><span>报价单 QT</span></button>
+            <button class="nav-secondary-button" data-view="documents" data-doc-type="PI" title="形式发票 (PI)"><span>形式发票 PI</span></button>
+            <button class="nav-secondary-button" data-view="documents" data-doc-type="CONTRACT" title="外贸销售合同 (SC)"><span>销售合同</span></button>
+            <button class="nav-secondary-button" data-view="documents" data-doc-type="CI" title="商业发票 (CI)"><span>商业发票</span></button>
+            <button class="nav-secondary-button" data-view="documents" data-doc-type="PL" title="装箱单 (PL)"><span>装箱单</span></button>
+          </div>
+        </details>
+
+        <!-- 10 订单履约 (#854F0B 产品与变现) -->
         <details class="nav-section nf-mod-section" data-nf-module="fulfillment" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#854F0B;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>09 订单履约</span><i class="nav-chevron"></i>
+            <span>10 订单履约</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="samples" title="样品全生命周期管理"><span>样品管理</span></button>
             <button class="nav-secondary-button" data-view="orders" title="合同与订单履约"><span>合同订单</span></button>
             <button class="nav-secondary-button" data-view="shipments" title="发货与物流跟踪"><span>物流发货</span></button>
-            <button class="nav-secondary-button" data-view="documents" title="单证管理 (PI/CI/PL)"><span>单证管理</span></button>
             <button class="nav-secondary-button" data-view="packaging-plans" title="包装与装箱方案"><span>包装方案</span></button>
           </div>
         </details>
 
-        <!-- 10 财务经营 (#854F0B 产品与变现 · 普通销售隐藏) -->
+        <!-- 11 财务经营 (#854F0B 产品与变现 · 普通销售隐藏) -->
         <details class="nav-section nf-mod-section" data-nf-module="finance" data-nf-roles="sales_manager,finance,management,super_admin" style="--nf-mod-color:#854F0B;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>10 财务经营</span><i class="nav-chevron"></i>
+            <span>11 财务经营</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="data-screen" title="全业务线实时经营数据大屏（按角色隔离）"><span>数据大屏</span></button>
@@ -136,11 +150,11 @@
           </div>
         </details>
 
-        <!-- 11 AI Agent (#534AB7 AI与效率) -->
+        <!-- 12 AI Agent (#534AB7 AI与效率) -->
         <details class="nav-section nf-mod-section" data-nf-module="aihub" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#534AB7;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>11 AI Agent</span><i class="nav-chevron"></i>
+            <span>12 AI Agent</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="ai-agent" title="AI Agent 对话"><span>Agent 对话</span></button>
@@ -148,11 +162,11 @@
           </div>
         </details>
 
-        <!-- 12 工具中心 (#534AB7 AI与效率) -->
+        <!-- 13 工具中心 (#534AB7 AI与效率) -->
         <details class="nav-section nf-mod-section" data-nf-module="tools" data-nf-roles="sales,sales_manager,finance,management,super_admin" style="--nf-mod-color:#534AB7;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>12 工具中心</span><i class="nav-chevron"></i>
+            <span>13 工具中心</span><i class="nav-chevron"></i>
           </summary>
           <div class="nav-secondary-grid">
             <button class="nav-secondary-button" data-view="tools" title="名片OCR / 汇率换算 / 装箱计算 / HS速查"><span>外贸小工具</span></button>
@@ -161,11 +175,11 @@
           </div>
         </details>
 
-        <!-- 13 系统管理 (#5F5E5A 公司管理员与超级管理员可见 · 精简去重为 3 组 8 项核心管理) -->
+        <!-- 14 系统管理 (#5F5E5A 公司管理员与超级管理员可见 · 精简去重为 3 组 8 项核心管理) -->
         <details class="nav-section nf-mod-section" data-nf-module="system" data-nf-roles="management,super_admin" style="--nf-mod-color:#5F5E5A;">
           <summary class="nav-section-title">
             <span class="nf-mod-dot"></span>
-            <span>13 系统管理</span><i class="nav-chevron"></i>
+            <span>14 系统管理</span><i class="nav-chevron"></i>
           </summary>
           <div class="nf-sys-subgroups">
             <div class="nf-sys-group">
