@@ -115,6 +115,23 @@ export async function ensureMuseMailSchema(pool: mysql.Pool): Promise<void> {
     updated_at DATETIME(3) NOT NULL,
     INDEX idx_mb_sync_team(team_id, synced_at)
   )`);
+
+  // === CUSTOM: P1-4 Sync Events & Dead-Letter Queue ===
+  await pool.query(`CREATE TABLE IF NOT EXISTS muse_sync_events (
+    id VARCHAR(64) PRIMARY KEY,
+    team_id VARCHAR(64) NOT NULL DEFAULT 'team_export',
+    external_message_id VARCHAR(200) NOT NULL DEFAULT '',
+    mailbox VARCHAR(160) NOT NULL DEFAULT '',
+    direction VARCHAR(24) NOT NULL DEFAULT 'inbound',
+    customer_email VARCHAR(160) NOT NULL DEFAULT '',
+    result VARCHAR(24) NOT NULL DEFAULT 'created',
+    error_message TEXT,
+    raw_payload_json LONGTEXT,
+    duration_ms INT NOT NULL DEFAULT 0,
+    received_at DATETIME(3) NOT NULL,
+    INDEX idx_sync_ev_team_time(team_id, received_at),
+    INDEX idx_sync_ev_result(team_id, result, received_at)
+  )`);
 }
 
 function iso(value: unknown): string {
@@ -216,6 +233,20 @@ export interface MailboxSyncStatusItem {
   updatedAt: string;
 }
 
+export interface MuseSyncEventItem {
+  id: string;
+  teamId: string;
+  externalMessageId: string;
+  mailbox: string;
+  direction: string;
+  customerEmail: string;
+  result: "created" | "duplicate" | "skipped" | "failed" | "replayed";
+  errorMessage: string;
+  rawPayloadJson: string;
+  durationMs: number;
+  receivedAt: string;
+}
+
 export interface MuseMailRepository {
   listThreads(teamId: string): Promise<MuseMailThread[]>;
   getThreadById(id: string): Promise<MuseMailThread | null>;
@@ -233,6 +264,11 @@ export interface MuseMailRepository {
   retryOutboxItem(id: string, teamId: string): Promise<boolean>;
   upsertMailboxSyncStatus(item: MailboxSyncStatusItem): Promise<void>;
   listMailboxSyncStatus(teamId: string): Promise<MailboxSyncStatusItem[]>;
+  insertSyncEvent(item: MuseSyncEventItem): Promise<void>;
+  listSyncEvents(teamId: string, limit?: number): Promise<MuseSyncEventItem[]>;
+  getSyncEventById(id: string): Promise<MuseSyncEventItem | null>;
+  markSyncEventReplayed(id: string): Promise<void>;
+  reassignThreadMessages(fromThreadId: string, toThreadId: string): Promise<number>;
 }
 
 class MysqlMuseMailRepository implements MuseMailRepository {
@@ -579,6 +615,90 @@ class MysqlMuseMailRepository implements MuseMailRepository {
       updatedAt: iso(r.updated_at)
     }));
   }
+
+  async insertSyncEvent(item: MuseSyncEventItem): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO muse_sync_events
+        (id, team_id, external_message_id, mailbox, direction, customer_email, result, error_message, raw_payload_json, duration_ms, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        item.id,
+        item.teamId || "team_export",
+        String(item.externalMessageId || "").slice(0, 200),
+        String(item.mailbox || "").slice(0, 160),
+        String(item.direction || "inbound").slice(0, 24),
+        String(item.customerEmail || "").slice(0, 160),
+        item.result,
+        item.errorMessage || "",
+        item.rawPayloadJson || "",
+        Math.max(0, Math.round(Number(item.durationMs) || 0)),
+        mysqlDate(item.receivedAt || new Date().toISOString())
+      ]
+    );
+  }
+
+  async listSyncEvents(teamId: string, limit = 150): Promise<MuseSyncEventItem[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.round(limit)));
+    const isAll = !teamId || teamId === "all";
+    const rows = isAll
+      ? await queryRows<Record<string, any>>(
+          this.pool,
+          `SELECT * FROM muse_sync_events ORDER BY received_at DESC LIMIT ${safeLimit}`
+        )
+      : await queryRows<Record<string, any>>(
+          this.pool,
+          `SELECT * FROM muse_sync_events WHERE team_id = ? OR team_id = 'team_export' ORDER BY received_at DESC LIMIT ${safeLimit}`,
+          [teamId]
+        );
+    return rows.map((r) => ({
+      id: String(r.id),
+      teamId: String(r.team_id || "team_export"),
+      externalMessageId: String(r.external_message_id || ""),
+      mailbox: String(r.mailbox || ""),
+      direction: String(r.direction || ""),
+      customerEmail: String(r.customer_email || ""),
+      result: (r.result || "created") as MuseSyncEventItem["result"],
+      errorMessage: String(r.error_message || ""),
+      rawPayloadJson: String(r.raw_payload_json || ""),
+      durationMs: Number(r.duration_ms || 0),
+      receivedAt: iso(r.received_at)
+    }));
+  }
+
+  async getSyncEventById(id: string): Promise<MuseSyncEventItem | null> {
+    const rows = await queryRows<Record<string, any>>(
+      this.pool,
+      "SELECT * FROM muse_sync_events WHERE id = ? LIMIT 1",
+      [id]
+    );
+    if (!rows.length) return null;
+    const r = rows[0];
+    return {
+      id: String(r.id),
+      teamId: String(r.team_id || "team_export"),
+      externalMessageId: String(r.external_message_id || ""),
+      mailbox: String(r.mailbox || ""),
+      direction: String(r.direction || ""),
+      customerEmail: String(r.customer_email || ""),
+      result: (r.result || "created") as MuseSyncEventItem["result"],
+      errorMessage: String(r.error_message || ""),
+      rawPayloadJson: String(r.raw_payload_json || ""),
+      durationMs: Number(r.duration_ms || 0),
+      receivedAt: iso(r.received_at)
+    };
+  }
+
+  async markSyncEventReplayed(id: string): Promise<void> {
+    await this.pool.query("UPDATE muse_sync_events SET result = 'replayed', error_message = '' WHERE id = ?", [id]);
+  }
+
+  async reassignThreadMessages(fromThreadId: string, toThreadId: string): Promise<number> {
+    const [result] = await this.pool.query<any>(
+      "UPDATE muse_mail_messages SET thread_id = ? WHERE thread_id = ?",
+      [toThreadId, fromThreadId]
+    );
+    return Number(result?.affectedRows || 0);
+  }
 }
 
 class MemoryMuseMailRepository implements MuseMailRepository {
@@ -586,6 +706,7 @@ class MemoryMuseMailRepository implements MuseMailRepository {
   private messages = new Map<string, MuseMailMessage[]>();
   private outbox = new Map<string, MuseMailOutboxItem>();
   private mailboxSync = new Map<string, MailboxSyncStatusItem>();
+  private syncEvents: MuseSyncEventItem[] = [];
 
   async listThreads(teamId: string): Promise<MuseMailThread[]> {
     const isAll = !teamId || teamId === "all";
@@ -699,6 +820,42 @@ class MemoryMuseMailRepository implements MuseMailRepository {
     return [...this.mailboxSync.values()]
       .filter((i) => isAll || !i.teamId || i.teamId === teamId)
       .sort((a, b) => a.mailbox.localeCompare(b.mailbox));
+  }
+
+  async insertSyncEvent(item: MuseSyncEventItem): Promise<void> {
+    this.syncEvents.unshift(item);
+    if (this.syncEvents.length > 500) this.syncEvents.length = 500;
+  }
+
+  async listSyncEvents(teamId: string, limit = 150): Promise<MuseSyncEventItem[]> {
+    const isAll = !teamId || teamId === "all";
+    return this.syncEvents
+      .filter((i) => isAll || !i.teamId || i.teamId === teamId)
+      .slice(0, limit);
+  }
+
+  async getSyncEventById(id: string): Promise<MuseSyncEventItem | null> {
+    return this.syncEvents.find((i) => i.id === id) || null;
+  }
+
+  async markSyncEventReplayed(id: string): Promise<void> {
+    const found = this.syncEvents.find((i) => i.id === id);
+    if (found) {
+      found.result = "replayed";
+      found.errorMessage = "";
+    }
+  }
+
+  async reassignThreadMessages(fromThreadId: string, toThreadId: string): Promise<number> {
+    const fromMsgs = this.messages.get(fromThreadId) || [];
+    const toMsgs = this.messages.get(toThreadId) || [];
+    for (const m of fromMsgs) {
+      m.threadId = toThreadId;
+      toMsgs.push(m);
+    }
+    this.messages.set(toThreadId, toMsgs);
+    this.messages.delete(fromThreadId);
+    return fromMsgs.length;
   }
 }
 

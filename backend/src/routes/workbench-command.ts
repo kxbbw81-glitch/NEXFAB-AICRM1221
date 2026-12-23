@@ -281,13 +281,27 @@ export function registerWorkbenchCommandRoutes(app: Express) {
     ]);
 
     const visibleThreads = allThreads.filter((t) => {
+      if (t.stageLabel === "已合并") return false;
       if (isSupervisor) return true;
       if (t.ownerId === user.id) return true;
       const box = (t.mailbox || "").toLowerCase();
       return box && [user.email, user.outboundEmail, user.smtpUser, user.imapUser].some((x) => (x || "").toLowerCase() === box);
     });
 
-    const visibleLeads = store.leads.filter((l) => !l.deletedAt && (isSupervisor ? (user.teamId === "all" || l.teamId === effectiveTeam) : l.ownerId === user.id));
+    // P1-5：转客户后线索池计数自动剔除（禁止 214/173 双算）
+    const convertedCustomerEmails = new Set(
+      store.customers
+        .filter((c) => user.teamId === "all" || c.teamId === effectiveTeam)
+        .map((c) => (c.email || "").trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const visibleLeads = store.leads.filter((l) => {
+      if (l.deletedAt) return false;
+      if (String(l.stage || "").toLowerCase() === "converted" || String(l.stage || "").includes("已转客户")) return false;
+      const em = (l.email || "").trim().toLowerCase();
+      if (em && convertedCustomerEmails.has(em)) return false;
+      return isSupervisor ? (user.teamId === "all" || l.teamId === effectiveTeam) : l.ownerId === user.id;
+    });
     const visibleCustomers = store.customers.filter((c) => (isSupervisor ? (user.teamId === "all" || c.teamId === effectiveTeam) : c.ownerId === user.id));
     const visibleDeals = store.deals.filter((d) => !d.archivedAt && (isSupervisor ? (user.teamId === "all" || d.teamId === effectiveTeam) : d.ownerId === user.id));
     const visibleQuotes = store.quickQuoteRecords.filter((q) => (isSupervisor ? (user.teamId === "all" || q.teamId === effectiveTeam) : q.ownerId === user.id));

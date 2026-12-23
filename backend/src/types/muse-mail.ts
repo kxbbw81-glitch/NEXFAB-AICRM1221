@@ -135,9 +135,12 @@ export interface MuseReplyDraftResult {
 
 export interface MuseWebhookConfig {
   webhookSecret: string;
+  previousWebhookSecret?: string;
+  previousSecretExpiresAt?: string;
   autoCreateLead: boolean;
   autoAnalyzeOnNewMessage: boolean;
   autoDraftOnTakeover?: boolean;
+  draftModeForGradeA?: boolean;
   defaultTeamId: string;
   accounts?: MuseExternalAccount[];
   replyRules?: MuseReplyRule[];

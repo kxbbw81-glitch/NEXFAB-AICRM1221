@@ -4,7 +4,7 @@ import type { Express, Request, Response } from "express";
 import { requireAuth } from "../auth.js";
 import { readJsonSetting, writeJsonSetting } from "../json-settings.js";
 import { analyzeMuseMailThread, generateMuseHumanReplyDraft, getDefaultMuseReplyRules } from "../muse-mail-ai.js";
-import { classifyInboundMail, classifyThreadMessages, computePendingReplySummary, getThreadMailType } from "../muse-mail-classifier.js";
+import { classifyInboundMail, classifyThreadMessages, computePendingReplySummary, dedupeSmpSuffix, getThreadMailType, isThreadDeclined } from "../muse-mail-classifier.js";
 import { detectMailLanguage, translateMail, type MailTranslateApiConfig } from "../mail-translate.js";
 import { getMuseMailRepository } from "../mysql-store/muse-mail.js";
 import { asyncRoute } from "../server-core.js";
@@ -170,6 +170,15 @@ async function verifyMuseWebhookAuth(req: Request): Promise<{
   const candidate = headerToken || bearerToken || queryToken;
   if (!candidate) return { ok: false, config, account: null, reason: "缺少 X-Muse-Token" };
   if (config.webhookSecret && safeCompareToken(candidate, config.webhookSecret)) {
+    return { ok: true, config, account: null };
+  }
+  // P1-4：24 小时新旧双密钥轮换平滑过渡窗口
+  if (
+    config.previousWebhookSecret &&
+    config.previousSecretExpiresAt &&
+    Date.now() < Date.parse(config.previousSecretExpiresAt) &&
+    safeCompareToken(candidate, config.previousWebhookSecret)
+  ) {
     return { ok: true, config, account: null };
   }
   for (const acc of config.accounts || []) {
@@ -628,11 +637,19 @@ export function registerMuseMailRoutes(app: Express) {
       error?: string;
     }> = [];
 
+    const repo = getMuseMailRepository();
+    const teamId = auth.config.defaultTeamId || "team_export";
     const touchedThreadIds = new Set<string>();
     let lastRuleName = "";
     for (let i = 0; i < rawList.length; i++) {
+      const startedAt = Date.now();
+      const rawItem = rawList[i] || {};
+      const extMsgId = String(rawItem.externalMessageId ?? rawItem.messageId ?? rawItem.message_id ?? "").trim();
+      const rawMailbox = cleanEmail(rawItem.mailbox ?? rawItem.accountEmail ?? rawItem.toEmail ?? rawItem.fromEmail);
+      const rawCustomer = cleanEmail(rawItem.customerEmail ?? rawItem.customer_email ?? rawItem.fromEmail ?? rawItem.toEmail);
+      const rawDir = normalizeDirection(rawItem.direction ?? rawItem.type);
       try {
-        const item = { ...rawList[i], _skipAutoAnalyze: true };
+        const item = { ...rawItem, _skipAutoAnalyze: true };
         const rawRule = String(item.museRuleName ?? item.muse_rule_name ?? item.ruleName ?? item.rule ?? "").trim();
         if (auth.account) {
           item.museRuleName = rawRule
@@ -644,6 +661,20 @@ export function registerMuseMailRoutes(app: Express) {
         if (out.thread?.id && !out.duplicated) {
           touchedThreadIds.add(out.thread.id);
         }
+        const evResult = out.duplicated ? "duplicate" : (out as { skipped?: boolean }).skipped ? "skipped" : "created";
+        await repo.insertSyncEvent({
+          id: `sev_${randomUUID().slice(0, 12)}`,
+          teamId,
+          externalMessageId: extMsgId,
+          mailbox: out.thread?.mailbox || rawMailbox,
+          direction: rawDir,
+          customerEmail: out.thread?.customerEmail || rawCustomer,
+          result: evResult,
+          errorMessage: "",
+          rawPayloadJson: "",
+          durationMs: Date.now() - startedAt,
+          receivedAt: new Date().toISOString()
+        }).catch(() => undefined);
         results.push({
           index: i,
           ok: true,
@@ -652,10 +683,24 @@ export function registerMuseMailRoutes(app: Express) {
           messageId: out.message?.id
         });
       } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        await repo.insertSyncEvent({
+          id: `sev_${randomUUID().slice(0, 12)}`,
+          teamId,
+          externalMessageId: extMsgId,
+          mailbox: rawMailbox,
+          direction: rawDir,
+          customerEmail: rawCustomer,
+          result: "failed",
+          errorMessage: errMsg,
+          rawPayloadJson: JSON.stringify(rawItem).slice(0, 16_000),
+          durationMs: Date.now() - startedAt,
+          receivedAt: new Date().toISOString()
+        }).catch(() => undefined);
         results.push({
           index: i,
           ok: false,
-          error: err instanceof Error ? err.message : String(err)
+          error: errMsg
         });
       }
     }
@@ -708,7 +753,50 @@ export function registerMuseMailRoutes(app: Express) {
     const thread = await repo.findThreadByCustomerEmail(teamId, customerEmail, mailbox);
 
     const accountAllows = auth.account ? auth.account.allowAutoReply : true;
-    const allowAutoReply = accountAllows && (!thread || thread.takeoverStatus === "ai_active");
+    const threadMailType = thread ? getThreadMailType(thread) : "human";
+    const threadDeclined = thread ? isThreadDeclined(thread) : false;
+
+    // P1-6 自动回信硬护栏：
+    // 1) 非真人邮件/已婉拒禁发；2) 单会话连续自动回信 >= 3 封转人工；3) 单客户每日上限 2 封；4) A 类可选草稿模式
+    let dailyAutoCount = 0;
+    let consecutiveMuseReplies = 0;
+    if (thread) {
+      const msgs = await repo.listMessagesByThread(thread.id);
+      const todayPrefix = new Date().toISOString().slice(0, 10);
+      dailyAutoCount = msgs.filter((m) => m.direction === "outbound_muse" && (m.sentAt || "").startsWith(todayPrefix)).length;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i].direction === "outbound_muse") consecutiveMuseReplies++;
+        else if (msgs[i].direction === "inbound" || msgs[i].direction === "outbound_human") break;
+      }
+    }
+
+    let allowAutoReply = accountAllows && (!thread || thread.takeoverStatus === "ai_active");
+    let guardrailReason = !accountAllows
+      ? `账号「${auth.account?.name}」策略禁止自动回复`
+      : (thread?.takeoverReason || "");
+    let replyMode: "auto_send" | "draft_only" | "blocked" = allowAutoReply ? "auto_send" : "blocked";
+
+    if (allowAutoReply && threadMailType !== "human") {
+      allowAutoReply = false;
+      replyMode = "blocked";
+      guardrailReason = `系统识别为非真人邮件（${threadMailType}），护栏禁止自动回信`;
+    } else if (allowAutoReply && threadDeclined) {
+      allowAutoReply = false;
+      replyMode = "blocked";
+      guardrailReason = "客户已明确婉拒/暂无需求，护栏禁止继续自动追发";
+    } else if (allowAutoReply && consecutiveMuseReplies >= 3) {
+      allowAutoReply = false;
+      replyMode = "blocked";
+      guardrailReason = `该会话已连续自动回信 ${consecutiveMuseReplies} 封（达上限 3 封），护栏已转人工接管`;
+    } else if (allowAutoReply && dailyAutoCount >= 2) {
+      allowAutoReply = false;
+      replyMode = "blocked";
+      guardrailReason = `该客户今日自动回信已达 ${dailyAutoCount} 封（每日上限 2 封），护栏暂停今日追发`;
+    } else if (allowAutoReply && auth.config.draftModeForGradeA && thread?.intentGrade === "A") {
+      replyMode = "draft_only";
+      guardrailReason = "已开启 A 类高意向草稿审核模式：仅生成草稿待业务确认后发送";
+    }
+
     const recentQuotes = store.quickQuoteRecords.filter(
       (q) => q.teamId === teamId && (q.email || "").trim().toLowerCase() === customerEmail
     );
@@ -719,8 +807,18 @@ export function registerMuseMailRoutes(app: Express) {
       accountPurpose: auth.account?.purpose || "customer_reply",
       customerEmail,
       allowAutoReply,
-      takeoverStatus: !accountAllows ? "paused" : (thread?.takeoverStatus || "ai_active"),
-      takeoverReason: !accountAllows ? `账号「${auth.account?.name}」策略禁止自动回复` : (thread?.takeoverReason || ""),
+      replyMode,
+      guardrails: {
+        dailyAutoCount,
+        dailyAutoCap: 2,
+        consecutiveMuseReplies,
+        consecutiveCap: 3,
+        mailType: threadMailType,
+        declined: threadDeclined,
+        draftModeForGradeA: Boolean(auth.config.draftModeForGradeA)
+      },
+      takeoverStatus: !allowAutoReply ? "paused" : (thread?.takeoverStatus || "ai_active"),
+      takeoverReason: guardrailReason,
       threadId: thread?.id || "",
       customerContext: {
         company: thread?.company || "",
@@ -942,6 +1040,177 @@ export function registerMuseMailRoutes(app: Express) {
       byMailType,
       byGrade
     });
+  }));
+
+  // P1-4：同步事件日志与死信查询接口
+  app.get("/api/muse-mail/sync-events", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可查看同步事件与死信" });
+      return;
+    }
+    const repo = getMuseMailRepository();
+    const events = await repo.listSyncEvents(user.teamId, 200);
+    const cutoff24h = Date.now() - 24 * 3600_000;
+    const recent24h = events.filter((e) => (Date.parse(e.receivedAt) || 0) >= cutoff24h);
+    let consecutiveFailures = 0;
+    for (const e of events) {
+      if (e.result === "failed") consecutiveFailures++;
+      else break;
+    }
+    const deadLetters = events.filter((e) => e.result === "failed").slice(0, 50);
+    res.json({
+      ok: true,
+      stats24h: {
+        created: recent24h.filter((e) => e.result === "created").length,
+        duplicate: recent24h.filter((e) => e.result === "duplicate").length,
+        skipped: recent24h.filter((e) => e.result === "skipped").length,
+        failed: recent24h.filter((e) => e.result === "failed").length,
+        consecutiveFailures,
+        lastCallbackAt: events[0]?.receivedAt || lastSyncHeartbeatAt || ""
+      },
+      events: events.slice(0, 80).map(({ rawPayloadJson: _drop, ...rest }) => rest),
+      deadLetters
+    });
+  }));
+
+  // P1-4：死信单条重放接口
+  app.post("/api/muse-mail/sync-events/:id/replay", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可重放死信事件" });
+      return;
+    }
+    const repo = getMuseMailRepository();
+    const ev = await repo.getSyncEventById(String(req.params.id || ""));
+    if (!ev || !ev.rawPayloadJson) {
+      res.status(404).json({ message: "未找到可重放的死信载荷" });
+      return;
+    }
+    const payload = JSON.parse(ev.rawPayloadJson) as RawMuseEventInput;
+    const config = await getOrInitMuseConfig();
+    const out = await ingestSingleMuseEvent(payload, config, null);
+    await repo.markSyncEventReplayed(ev.id);
+    res.json({ ok: true, id: ev.id, threadId: out.thread?.id || "", messageId: out.message?.id || "" });
+  }));
+
+  // P1-4：24小时双密钥轮换接口
+  app.post("/api/muse-mail/config/rotate-secret", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !["admin", "super_admin"].includes(user.role)) {
+      res.status(403).json({ message: "仅管理员可轮换同步密钥" });
+      return;
+    }
+    const current = await getOrInitMuseConfig();
+    const newSecret = `muse_${randomBytes(20).toString("hex")}`;
+    const expiresAt = new Date(Date.now() + 24 * 3600_000).toISOString();
+    const next: MuseWebhookConfig = {
+      ...current,
+      previousWebhookSecret: current.webhookSecret,
+      previousSecretExpiresAt: expiresAt,
+      webhookSecret: newSecret,
+      updatedAt: new Date().toISOString()
+    };
+    await writeJsonSetting(MUSE_CONFIG_KEY, next);
+    res.json({
+      ok: true,
+      newSecret,
+      previousSecretValidUntil: expiresAt,
+      message: "密钥已轮换，旧密钥在 24 小时内仍可平滑过渡，请尽快更新同步脚本。"
+    });
+  }));
+
+  // P1-5：拆单重复会话检测接口（按企业域名或归一化邮箱发现可合并会话组）
+  app.get("/api/muse-mail/threads/duplicates", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可查看重复会话" });
+      return;
+    }
+    const repo = getMuseMailRepository();
+    const threads = (await repo.listThreads(user.teamId)).filter((t) => t.stageLabel !== "已合并");
+    const freeDomains = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "live.com", "qq.com", "163.com", "126.com", "proton.me", "protonmail.com"]);
+    const byKey = new Map<string, MuseMailThread[]>();
+    for (const t of threads) {
+      const email = (t.customerEmail || "").trim().toLowerCase();
+      const domain = (t.customerDomain || email.split("@")[1] || "").trim().toLowerCase();
+      const key = domain && !freeDomains.has(domain) ? `domain:${domain}` : `email:${email}`;
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key)!.push(t);
+    }
+    const groups = [...byKey.entries()]
+      .filter(([, list]) => list.length > 1)
+      .map(([key, list]) => ({
+        groupKey: key,
+        count: list.length,
+        threads: list.sort((a, b) => b.messageCount - a.messageCount).map((t) => ({
+          id: t.id,
+          company: t.company,
+          customerEmail: t.customerEmail,
+          mailbox: t.mailbox,
+          messageCount: t.messageCount,
+          lastMessageAt: t.lastMessageAt,
+          stageLabel: t.stageLabel
+        }))
+      }));
+    res.json({ ok: true, duplicateGroupCount: groups.length, groups });
+  }));
+
+  // P1-5：拆单会话合并接口（迁移消息、重算计数、旧会话标记已合并）
+  app.post("/api/muse-mail/threads/merge", requireAuth, asyncRoute(async (req: Request, res: Response) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.user!.id);
+    if (!user || !isSupervisorRole(user.role)) {
+      res.status(403).json({ message: "仅主管和管理员可合并会话" });
+      return;
+    }
+    const primaryThreadId = String(req.body?.primaryThreadId || "").trim();
+    const secondaryThreadId = String(req.body?.secondaryThreadId || "").trim();
+    if (!primaryThreadId || !secondaryThreadId || primaryThreadId === secondaryThreadId) {
+      res.status(400).json({ message: "请提供不同的主会话与待合并会话 ID" });
+      return;
+    }
+    const repo = getMuseMailRepository();
+    const [primary, secondary] = await Promise.all([
+      repo.getThreadById(primaryThreadId),
+      repo.getThreadById(secondaryThreadId)
+    ]);
+    if (!primary || !secondary) {
+      res.status(404).json({ message: "目标会话不存在" });
+      return;
+    }
+    const movedCount = await repo.reassignThreadMessages(secondary.id, primary.id);
+    const mergedMsgs = await repo.listMessagesByThread(primary.id);
+    primary.messageCount = mergedMsgs.length;
+    primary.inboundCount = mergedMsgs.filter((m) => m.direction === "inbound").length;
+    primary.museReplyCount = mergedMsgs.filter((m) => m.direction === "outbound_muse").length;
+    primary.humanReplyCount = mergedMsgs.filter((m) => m.direction === "outbound_human").length;
+    if (mergedMsgs.length) {
+      const latest = mergedMsgs[mergedMsgs.length - 1];
+      primary.lastMessageAt = latest.sentAt;
+      primary.lastDirection = latest.direction;
+      primary.subjectLatest = dedupeSmpSuffix(latest.subject || primary.subjectLatest);
+    }
+    const analysis = await analyzeMuseMailThread(primary, mergedMsgs);
+    primary.aiAnalysis = analysis;
+    primary.intentGrade = analysis.intentGrade;
+    primary.stageLabel = analysis.stage;
+    primary.updatedAt = new Date().toISOString();
+    await repo.upsertThread(primary);
+
+    secondary.stageLabel = "已合并";
+    secondary.takeoverStatus = "paused";
+    secondary.takeoverReason = `已合并至主会话 ${primary.id}`;
+    secondary.messageCount = 0;
+    secondary.inboundCount = 0;
+    secondary.updatedAt = new Date().toISOString();
+    await repo.upsertThread(secondary);
+
+    res.json({ ok: true, primaryThreadId: primary.id, secondaryThreadId: secondary.id, movedMessages: movedCount, totalMessages: primary.messageCount });
   }));
 
   app.get("/api/muse-mail/outbox", requireAuth, asyncRoute(async (req: Request, res: Response) => {

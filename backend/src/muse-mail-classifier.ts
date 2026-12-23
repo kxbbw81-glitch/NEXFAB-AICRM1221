@@ -220,3 +220,23 @@ export function classifyThreadMessages(thread: MuseMailThread, messages: MuseMai
 
   return { primaryMailType, humanInboundMessages, lastHumanInboundAt, lastOutboundAt };
 }
+
+/** P1-5：清洗邮件主题用于线程归并（去 Re:/Fwd:/方括号标签/SMP 编号后缀/尾随空白） */
+export function cleanThreadSubject(raw: string): string {
+  return String(raw || "")
+    .replace(/^(?:\s*(?:re|fwd|fw|aw|vs|odp|sv)\s*:\s*)+/gi, "")
+    .replace(/\[(?:support|external|ticket[^\]]*|case[^\]]*)\]\s*/gi, "")
+    .replace(/\s*\(?\s*SMP-\d{8}-\d{3,4}\s*\)?/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** P1-6：防止主题反复追加 SMP 编号（只保留最后一个 SMP 编号） */
+export function dedupeSmpSuffix(subject: string): string {
+  const s = String(subject || "").trim();
+  const matches = s.match(/SMP-\d{8}-\d{3,4}/gi);
+  if (!matches || matches.length <= 1) return s;
+  const keep = matches[matches.length - 1].toUpperCase();
+  const stripped = s.replace(/\s*\(?\s*SMP-\d{8}-\d{3,4}\s*\)?/gi, "").replace(/\s+/g, " ").trim();
+  return `${stripped} (${keep})`;
+}
