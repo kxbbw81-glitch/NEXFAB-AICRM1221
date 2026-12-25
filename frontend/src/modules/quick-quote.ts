@@ -2236,13 +2236,67 @@ function renderCatalogPickerArea() {
     );
   }
   if (activeProd) {
-    tierHintParts.push(isActiveStd ? "常规基础料（适用前3卷免样 / 12%底线 / -4.5%&-9.0%阶梯）" : "工程/柔性/特种料（不免样 / 20%底线 / -2.0%&-4.0%阶梯）");
+    tierHintParts.push(isActiveStd ? "常规基础料（适用前5卷免样 / 12%底线 / -4.5%&-9.0%阶梯）" : "工程/柔性/特种料（不免样 / 20%底线 / -2.0%&-4.0%阶梯）");
     if (activeProd.moq) tierHintParts.push(`MOQ ${activeProd.moq}`);
     if (activeProd.certifications) tierHintParts.push(escapeHtml(activeProd.certifications));
   }
-  const tierHint = tierHintParts.length
+
+  // 历史报价 / 成交价区间参考（按型号 + 当前客户防撞价）
+  let priceHistoryHtml = "";
+  if (activeProd && qqLedgerRecords.length > 0) {
+    const skuLow = (activeProd.sku || "").trim().toLowerCase();
+    const enLow = (activeProd.nameEn || "").trim().toLowerCase();
+    const zhLow = (activeProd.nameZh || "").trim().toLowerCase();
+    const custEmail = qqState.customer.email.trim().toLowerCase();
+    const custComp = qqState.customer.company.trim().toLowerCase();
+
+    const modelPrices: number[] = [];
+    const wonPrices: number[] = [];
+    let custLastQuote: { quoteCode: string; unitUsd: number; date: string } | null = null;
+
+    for (const rec of qqLedgerRecords) {
+      if (rec.quoteCode === qqState.quoteCode) continue;
+      const isSameCust =
+        (qqState.customer.crmCustomerId && rec.customerId === qqState.customer.crmCustomerId) ||
+        (custEmail && (rec.email || "").toLowerCase() === custEmail) ||
+        (custComp.length >= 3 && (rec.company || "").toLowerCase() === custComp);
+      const isWon = ["WON", "ORDERED", "PI_GENERATED", "PAID"].includes(String(rec.status || "").toUpperCase());
+
+      for (const it of rec.items || []) {
+        const itRec = it as unknown as { sku?: string; name?: string; enName?: string; unitUsd?: number; unitPriceUsd?: number; unitPrice?: number };
+        const itKey = `${itRec.sku || ""} ${itRec.enName || ""} ${itRec.name || ""}`.toLowerCase();
+        const matched = (skuLow && itKey.includes(skuLow)) || (enLow.length >= 3 && itKey.includes(enLow)) || (zhLow.length >= 2 && itKey.includes(zhLow));
+        if (!matched) continue;
+        const up = Number(itRec.unitUsd ?? itRec.unitPriceUsd ?? itRec.unitPrice ?? 0);
+        if (up > 0) {
+          modelPrices.push(up);
+          if (isWon) wonPrices.push(up);
+          if (isSameCust && !custLastQuote) {
+            custLastQuote = { quoteCode: rec.quoteCode, unitUsd: up, date: (rec.createdAt || "").slice(0, 10) };
+          }
+        }
+      }
+    }
+
+    if (modelPrices.length > 0 || custLastQuote) {
+      const minP = Math.min(...modelPrices);
+      const maxP = Math.max(...modelPrices);
+      const avgP = modelPrices.reduce((s, v) => s + v, 0) / modelPrices.length;
+      const wonAvg = wonPrices.length ? wonPrices.reduce((s, v) => s + v, 0) / wonPrices.length : 0;
+      const bits: string[] = [];
+      if (custLastQuote) {
+        bits.push(`⚠️ 该客户历史曾报该型号 <b>$${custLastQuote.unitUsd.toFixed(2)}</b>（${escapeHtml(custLastQuote.quoteCode)} · ${escapeHtml(custLastQuote.date)}）`);
+      }
+      if (modelPrices.length > 0) {
+        bits.push(`历史报价区间 <b>$${minP.toFixed(2)} ~ $${maxP.toFixed(2)}</b>（共 ${modelPrices.length} 次 · 均价 $${avgP.toFixed(2)}${wonAvg > 0 ? ` · 成交/PI 均价 $${wonAvg.toFixed(2)}` : ""}）`);
+      }
+      priceHistoryHtml = `<div class="qq-crm-hint" style="margin-top:6px;background:#fffbeb;border-color:#fcd34d;color:#92400e;">📊 历史参考价：${bits.join(" ｜ ")}</div>`;
+    }
+  }
+
+  const tierHint = (tierHintParts.length
     ? `<div class="qq-tier-hint">${tierHintParts.join(" · ")}${activeTds ? ` <button type="button" class="btn btn-sm" id="qqOpenActiveTdsBtn" style="margin-left:6px; padding:2px 8px; min-height:22px; font-size:11px;">查看完整 TDS 物性 / 卖点 / 打印要点</button>` : ""}</div>`
-    : "";
+    : "") + priceHistoryHtml;
 
   const singleColors = parseProductSingleColors(activeProd?.color || "");
   const colorOptionsHtml =

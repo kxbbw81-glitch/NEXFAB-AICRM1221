@@ -3,6 +3,7 @@
  */
 import { escapeHtml, qs } from "./shared";
 import { api, toast } from "./ui";
+import { renderAiKnowledgeTools } from "./ai-knowledge-tools";
 
 interface OfficialTdsMaterial {
   code: string;
@@ -270,8 +271,11 @@ export async function renderTdsQa(): Promise<void> {
             ` : ""}
           </div>
         ` : ""}
+        <div id="tdsAiToolsMount"></div>
       </div>
     `;
+
+    void renderAiKnowledgeTools("#tdsAiToolsMount");
 
     const submitQuestion = async (q: string) => {
       const trimmed = q.trim();

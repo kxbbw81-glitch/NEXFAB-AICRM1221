@@ -1,6 +1,7 @@
 // === CUSTOM: Multi-Email Thread AI Customer Analysis Engine ===
 import { callAiModelResilient, extractJsonObject } from "./ai-model-runtime.js";
 import { classifyThreadMessages, isDeclinedText, mailTypeLabel } from "./muse-mail-classifier.js";
+import { getGlossaryEntries } from "./routes/ai-knowledge-tools.js";
 import { getStore } from "./store.js";
 import type { AiModelConfig, MuseMailMessage, MuseMailThread, MuseReplyDraftResult, MuseReplyRule, MuseThreadAiAnalysis } from "./types.js";
 
@@ -546,6 +547,11 @@ export async function generateMuseHumanReplyDraft(params: {
   const aiConfig = pickEnabledAiConfig(thread.teamId);
   if (!aiConfig) return fallbackResult;
 
+  const glossary = await getGlossaryEntries().catch(() => []);
+  const glossaryBlock = glossary.length
+    ? `\n【NexFab 3D耗材专业术语表（请统一使用以下标准英文译法）】\n${glossary.slice(0, 15).map((g) => `- ${g.zh} => ${g.en}`).join("\n")}\n`
+    : "";
+
   const recentMessages = messages.slice(-10);
   const transcript = recentMessages
     .map((m, idx) => {
@@ -572,7 +578,7 @@ ${editedDraft.trim()}`
   const prompt = `你是 NexFab（3D 打印耗材外贸工厂）的资深外贸业务经理，现在业务员 ${senderName} 已从 Muse 自动回复「人工接管」该客户，请严格按照命中规则${isReviseMode ? "并基于业务员的修改意见重新生成" : "起草"}一封可以直接发送的英文商务回复邮件。
 
 【命中回复规则】
-- 规则名称：${matchedRule.name}
+- 规则名称：${matchedRule.name}${glossaryBlock}
 - 语气风格：${matchedRule.tone}
 - 必含要点：${matchedRule.requiredPoints}
 - 禁区红线：${matchedRule.forbiddenPoints}
