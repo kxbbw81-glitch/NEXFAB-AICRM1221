@@ -38,6 +38,9 @@ import { validateIntegrationControlPlaneConfig } from "../integrations/integrati
 import { BullMqIntegrationQueueDispatcher } from "../integrations/integration-queue.js";
 import { syncSystemConnectorCatalog } from "../integrations/connector-catalog.js";
 import { IntegrationControlPlaneService } from "../integrations/integration-service.js";
+// === CUSTOM START: print-consumables-catalog ===
+import { ensurePrintConsumablesCatalogSeeded } from "../routes/tools.js";
+// === CUSTOM END: print-consumables-catalog ===
 import {
   getIntegrationControlPlaneService,
   getIntegrationRepository,
@@ -608,6 +611,11 @@ export async function startServer() {
   const httpServer = app.listen(port, host, () => {
     console.log(`GoodJob CRM API listening on http://${host}:${port}`);
   });
+  // === CUSTOM START: print-consumables-catalog ===
+  void ensurePrintConsumablesCatalogSeeded().catch((err) =>
+    console.error("[print-consumables-seed] auto-seed failed:", err)
+  );
+  // === CUSTOM END: print-consumables-catalog ===
   httpServer.on("upgrade", (request, socket, head) => {
     if (!request.url?.startsWith("/whatsapp-plugin/socket.io")) return;
     request.url = request.url.replace(/^\/whatsapp-plugin\/socket\.io/u, "/socket.io");

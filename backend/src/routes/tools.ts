@@ -28,6 +28,7 @@ import { recordQuickQuoteGovernance } from "./quote-governance.js";
 // === CUSTOM END: p1-quote-governance ===
 // === CUSTOM START: filament-catalog ===
 import { FILAMENT_CATALOG_SEED } from "../filament-catalog-seed.js";
+import { PRINT_CONSUMABLES_CATALOG_SEED, PRINT_CONSUMABLES_CATALOG_VERSION } from "../print-consumables-catalog-seed.js";
 // === CUSTOM END: filament-catalog ===
 import {
   asyncRoute,
@@ -228,6 +229,145 @@ function saveTeamProductCategoryConfig(user: SessionUser, categories: string[]) 
   if (current) Object.assign(current, settings);
   else store.teamSystemSettings.push(settings);
 }
+
+// === CUSTOM START: print-consumables-catalog ===
+export async function syncPrintConsumablesCatalogForTeam(ownerId: string, teamId: string, syncExisting = false) {
+  const store = getStore();
+  const now = new Date().toISOString();
+  const bySku = new Map<string, Product>();
+  for (const item of store.products) {
+    if (item.sku?.trim()) bySku.set(item.sku.trim().toLowerCase(), item);
+  }
+
+  let added = 0;
+  let updated = 0;
+  let skipped = 0;
+  const categoriesToAdd = new Set<string>();
+  const newProducts: Product[] = [];
+
+  for (let i = 0; i < PRINT_CONSUMABLES_CATALOG_SEED.length; i += 1) {
+    const seed = PRINT_CONSUMABLES_CATALOG_SEED[i];
+    const skuKey = seed.sku.toLowerCase();
+    const hitBySku = bySku.get(skuKey);
+
+    if (hitBySku) {
+      if (syncExisting) {
+        const changed =
+          hitBySku.nameZh !== seed.nameZh ||
+          hitBySku.nameEn !== seed.nameEn ||
+          hitBySku.model !== seed.model ||
+          hitBySku.category !== seed.category ||
+          hitBySku.hsCode !== seed.hsCode ||
+          hitBySku.supplierName !== seed.supplierName ||
+          hitBySku.sizeSpec !== seed.sizeSpec ||
+          hitBySku.descriptionZh !== seed.descriptionZh ||
+          hitBySku.descriptionEn !== seed.descriptionEn;
+        if (changed) {
+          hitBySku.nameZh = seed.nameZh;
+          hitBySku.nameEn = seed.nameEn;
+          hitBySku.model = seed.model;
+          hitBySku.category = seed.category;
+          hitBySku.unit = seed.unit;
+          hitBySku.hsCode = seed.hsCode;
+          hitBySku.supplierName = seed.supplierName;
+          hitBySku.sizeSpec = seed.sizeSpec;
+          hitBySku.descriptionZh = seed.descriptionZh;
+          hitBySku.descriptionEn = seed.descriptionEn;
+          hitBySku.tags = seed.tags;
+          hitBySku.updatedAt = now;
+          categoriesToAdd.add(seed.category);
+          updated += 1;
+        } else {
+          skipped += 1;
+        }
+      } else {
+        skipped += 1;
+      }
+      continue;
+    }
+
+    categoriesToAdd.add(seed.category);
+    const product: Product = {
+      id: `prod_prt_${seed.seedKey}`,
+      nameZh: seed.nameZh,
+      nameEn: seed.nameEn,
+      model: seed.model,
+      category: seed.category,
+      unit: seed.unit,
+      price: seed.price,
+      currency: seed.currency,
+      hsCode: seed.hsCode,
+      descriptionZh: seed.descriptionZh,
+      descriptionEn: seed.descriptionEn,
+      tags: seed.tags,
+      imageUrl: "",
+      sku: seed.sku,
+      sizeSpec: seed.sizeSpec,
+      costPrice: seed.costPrice,
+      costCurrency: seed.costCurrency,
+      moq: seed.moq,
+      supplierName: seed.supplierName,
+      ownerId,
+      teamId,
+      updatedAt: now
+    };
+    newProducts.push(product);
+    bySku.set(skuKey, product);
+    added += 1;
+  }
+
+  if (newProducts.length > 0 || updated > 0) {
+    if (newProducts.length > 0) {
+      store.products.unshift(...newProducts);
+    }
+    const currentSettings = store.teamSystemSettings.find((item) => item.teamId === teamId);
+    const existingCats = currentSettings?.productCategories || [];
+    const mergedCats = [...existingCats];
+    for (const cat of categoriesToAdd) {
+      if (!mergedCats.some((c) => c.toLocaleLowerCase() === cat.toLocaleLowerCase())) {
+        mergedCats.push(cat);
+      }
+    }
+    const nextSettings: TeamSystemSettings = {
+      teamId,
+      requireDocumentExcelApproval: currentSettings?.requireDocumentExcelApproval || false,
+      productCategories: mergedCats,
+      quickQuoteRules: currentSettings?.quickQuoteRules,
+      ocrProviderConfigEncrypted: currentSettings?.ocrProviderConfigEncrypted,
+      updatedBy: ownerId,
+      updatedAt: now
+    };
+    if (currentSettings) Object.assign(currentSettings, nextSettings);
+    else store.teamSystemSettings.push(nextSettings);
+
+    await store.persistProducts().catch((err) => console.error("print consumables persistProducts failed:", err));
+    void store.persist().catch((err) => console.error("print consumables persist categories failed:", err));
+  }
+
+  return {
+    added,
+    updated,
+    skipped,
+    total: PRINT_CONSUMABLES_CATALOG_SEED.length
+  };
+}
+
+export async function ensurePrintConsumablesCatalogSeeded() {
+  const store = getStore();
+  const primaryUser =
+    store.users.find((u) => u.status === "active" && (u.role === "super_admin" || u.role === "admin")) ||
+    store.users.find((u) => u.status === "active") ||
+    store.users[0];
+  if (!primaryUser) return;
+  const teamId = primaryUser.teamId && primaryUser.teamId !== "all" ? primaryUser.teamId : "europe";
+  const result = await syncPrintConsumablesCatalogForTeam(primaryUser.id, teamId, false);
+  if (result.added > 0) {
+    console.log(
+      `[print-consumables-seed] Auto-imported ${result.added} traditional print consumables (Starink/ASTA/ORINK) into team=${teamId} (total catalog=${result.total})`
+    );
+  }
+}
+// === CUSTOM END: print-consumables-catalog ===
 
 function coerceShipmentItems(input: unknown): ShipmentItem[] {
   if (!Array.isArray(input)) return [];
@@ -1059,6 +1199,22 @@ export function registerToolsRoutes(app: Express) {
       categories: productCategoriesForUser(req.user!)
     });
   }));
+
+  // === CUSTOM START: print-consumables-catalog ===
+  app.post("/api/tools/products/import-print-consumables-catalog", requireAuth, asyncRoute(async (req, res) => {
+    const syncExisting = req.body?.syncExisting === true;
+    const summary = await syncPrintConsumablesCatalogForTeam(req.user!.id, req.user!.teamId, syncExisting);
+    const store = getStore();
+    res.json({
+      ...summary,
+      version: PRINT_CONSUMABLES_CATALOG_VERSION,
+      products: store.products
+        .filter((item) => canSeeOwner(req.user!, item.ownerId, item.teamId))
+        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)),
+      categories: productCategoriesForUser(req.user!)
+    });
+  }));
+  // === CUSTOM END: print-consumables-catalog ===
 
   app.delete("/api/tools/products/:id", requireAuth, asyncRoute(async (req, res) => {
     const store = getStore();
