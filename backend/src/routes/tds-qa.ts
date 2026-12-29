@@ -166,6 +166,17 @@ export function registerTdsQaRoutes(app: Express): void {
         (k) => k.status === "published"
       ).length;
       const aiEnabled = Boolean(pickEnabledAiConfig(user.teamId));
+      const canSeeFullBank = ["super_admin", "admin", "management", "finance", "sales_manager"].includes(String(user.role || ""));
+      const maskedBankInfo = canSeeFullBank
+        ? NEXFAB_BANK_ACCOUNT
+        : {
+            ...NEXFAB_BANK_ACCOUNT,
+            accountNumber: NEXFAB_BANK_ACCOUNT.accountNumber
+              ? `${NEXFAB_BANK_ACCOUNT.accountNumber.slice(0, 4)}****${NEXFAB_BANK_ACCOUNT.accountNumber.slice(-4)}`
+              : "****",
+            formattedText: `${NEXFAB_BANK_ACCOUNT.bankName} / SWIFT: ${NEXFAB_BANK_ACCOUNT.swiftBic}（完整收款账号仅财务与管理层可见）`,
+            masked: true
+          };
       res.json({
         catalogSkuCount: FILAMENT_CATALOG_SEED.length,
         officialTdsCount: NEXFAB_OFFICIAL_TDS_MATERIALS.length,
@@ -173,7 +184,7 @@ export function registerTdsQaRoutes(app: Express): void {
         approvedDocCount: approvedDocs,
         aiEnabled,
         companyInfo: NEXFAB_COMPANY_INFO,
-        bankInfo: NEXFAB_BANK_ACCOUNT,
+        bankInfo: maskedBankInfo,
         officialTdsMaterials: NEXFAB_OFFICIAL_TDS_MATERIALS,
         sampleQuestions: [
           "PA6-CF 和 PA12-CF 的热变形温度、拉伸强度和烘干退火条件分别是多少？",

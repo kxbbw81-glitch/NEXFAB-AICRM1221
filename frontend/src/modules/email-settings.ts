@@ -1,6 +1,7 @@
 // === CUSTOM: System Settings -> Email Settings (10 Company Mailboxes + Provider Presets + Muse Multi-Account & Reply Rules) ===
 import { escapeHtml, qs } from "./shared";
 import { api, toast } from "./ui";
+import { mountHostingerWebhookPanel } from "./hostinger-webhook-panel";
 
 interface EmailProviderPreset {
   id: string;
@@ -105,7 +106,7 @@ interface HostingerEnginePublic {
 }
 
 const esState = {
-  tab: "mailboxes" as "mailboxes" | "muse" | "rules",
+  tab: "mailboxes" as "mailboxes" | "muse" | "rules" | "webhook",
   presets: [] as EmailProviderPreset[],
   mailboxes: [] as CompanyMailbox[],
   museConfig: null as MuseConfig | null,
@@ -451,12 +452,17 @@ GET  ${escapeHtml(baseUrl)}/api/muse/policy?customerEmail=buyer@example.com&mail
       <button type="button" class="mm-cfg-tab ${esState.tab === "mailboxes" ? "is-active" : ""}" data-es-tab="mailboxes">1. 企业邮箱账号 (${esState.mailboxes.length})</button>
       <button type="button" class="mm-cfg-tab ${esState.tab === "muse" ? "is-active" : ""}" data-es-tab="muse">2. Muse 多账号接入 (${museAccounts.length + 1})</button>
       <button type="button" class="mm-cfg-tab ${esState.tab === "rules" ? "is-active" : ""}" data-es-tab="rules">3. 人工接管回复规则 (${rules.length})</button>
+      <button type="button" class="mm-cfg-tab ${esState.tab === "webhook" ? "is-active" : ""}" data-es-tab="webhook">4. Hostinger Webhook & 抑制表</button>
     </div>
 
-    ${esState.tab === "mailboxes" ? mailboxesTabHtml : esState.tab === "muse" ? museTabHtml : rulesTabHtml}
+    ${esState.tab === "mailboxes" ? mailboxesTabHtml : esState.tab === "muse" ? museTabHtml : esState.tab === "rules" ? rulesTabHtml : `<div id="esHostingerWebhookMount"></div>`}
   `;
 
   bindEvents(host);
+  if (esState.tab === "webhook") {
+    const mount = qs<HTMLElement>("#esHostingerWebhookMount", host);
+    if (mount) void mountHostingerWebhookPanel(mount);
+  }
 }
 
 function bindEvents(host: HTMLElement) {

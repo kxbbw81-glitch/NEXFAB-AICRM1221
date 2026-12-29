@@ -63,6 +63,7 @@ import { registerDataScreenRoutes } from "./routes/data-screen.js";
 import { registerDocCenterBridgeRoutes } from "./routes/doc-center-bridge.js";
 import { registerArchiveVaultRoutes } from "./routes/archive-vault.js";
 import { registerAiKnowledgeToolsRoutes } from "./routes/ai-knowledge-tools.js";
+import { registerHostingerWebhookRoutes } from "./routes/hostinger-webhook.js";
 // === CUSTOM END: finance-model ===
 import { registerTdsQaRoutes } from "./routes/tds-qa.js";
 // === CUSTOM END: muse-mail ===
@@ -120,6 +121,7 @@ registerDataScreenRoutes(app);
 registerDocCenterBridgeRoutes(app);
 registerArchiveVaultRoutes(app);
 registerAiKnowledgeToolsRoutes(app);
+registerHostingerWebhookRoutes(app);
 // === CUSTOM END: finance-model ===
 registerTdsQaRoutes(app);
 // === CUSTOM END: muse-mail ===

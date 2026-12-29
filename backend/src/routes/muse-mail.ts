@@ -136,7 +136,7 @@ function normalizeMailboxes(raw: unknown): string[] {
   )];
 }
 
-async function getOrInitMuseConfig(): Promise<MuseWebhookConfig> {
+export async function getOrInitMuseConfig(): Promise<MuseWebhookConfig> {
   const envSecret = String(process.env.MUSE_WEBHOOK_SECRET || "").trim();
   const stored = await readJsonSetting<MuseWebhookConfig | null>(MUSE_CONFIG_KEY, null);
   if (stored && stored.webhookSecret) {
@@ -290,7 +290,7 @@ interface RawMuseEventInput {
   _skipAutoAnalyze?: boolean;
 }
 
-async function ingestSingleMuseEvent(
+export async function ingestSingleMuseEvent(
   raw: RawMuseEventInput,
   config: MuseWebhookConfig,
   account: MuseExternalAccount | null = null
@@ -1833,6 +1833,27 @@ export function registerMuseMailRoutes(app: Express) {
     res.json({ thread, message: msg, messages });
   }));
 
+  function maskSecretToken(raw: unknown): string {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    if (s.length <= 8) return "****";
+    return `${s.slice(0, 4)}****${s.slice(-4)}`;
+  }
+
+  function maskMuseConfig(cfg: MuseWebhookConfig) {
+    return {
+      ...cfg,
+      webhookSecret: maskSecretToken(cfg.webhookSecret),
+      previousWebhookSecret: cfg.previousWebhookSecret ? maskSecretToken(cfg.previousWebhookSecret) : undefined,
+      webhookSecretMasked: true,
+      accounts: (cfg.accounts || []).map((acc) => ({
+        ...acc,
+        webhookSecret: maskSecretToken(acc.webhookSecret),
+        webhookSecretMasked: true
+      }))
+    };
+  }
+
   app.get("/api/muse-mail/config", requireAuth, asyncRoute(async (req: Request, res: Response) => {
     const store = getStore();
     const user = store.users.find((u) => u.id === req.user!.id);
@@ -1841,17 +1862,7 @@ export function registerMuseMailRoutes(app: Express) {
       return;
     }
     const config = await getOrInitMuseConfig();
-    const rawSecret = String(config.webhookSecret || "");
-    const maskedSecret = rawSecret.length > 8
-      ? `${rawSecret.slice(0, 4)}****${rawSecret.slice(-4)}`
-      : rawSecret ? "****" : "";
-    res.json({
-      config: {
-        ...config,
-        webhookSecret: maskedSecret,
-        webhookSecretMasked: true
-      }
-    });
+    res.json({ config: maskMuseConfig(config) });
   }));
 
   app.put("/api/muse-mail/config", requireAuth, asyncRoute(async (req: Request, res: Response) => {
@@ -1870,7 +1881,7 @@ export function registerMuseMailRoutes(app: Express) {
       updatedAt: new Date().toISOString()
     };
     await writeJsonSetting(MUSE_CONFIG_KEY, next);
-    res.json({ config: next });
+    res.json({ config: maskMuseConfig(next) });
   }));
 
   app.post("/api/muse-mail/accounts", requireAuth, asyncRoute(async (req: Request, res: Response) => {
@@ -1915,7 +1926,12 @@ export function registerMuseMailRoutes(app: Express) {
       updatedAt: now
     };
     await writeJsonSetting(MUSE_CONFIG_KEY, next);
-    res.json({ ok: true, account, config: next });
+    res.json({
+      ok: true,
+      account: { ...account, webhookSecret: maskSecretToken(account.webhookSecret), webhookSecretMasked: true },
+      createdSecretOnce: account.webhookSecret,
+      config: maskMuseConfig(next)
+    });
   }));
 
   app.put("/api/muse-mail/accounts/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
@@ -1951,7 +1967,11 @@ export function registerMuseMailRoutes(app: Express) {
     accounts[idx] = updated;
     const next: MuseWebhookConfig = { ...current, accounts, updatedAt: now };
     await writeJsonSetting(MUSE_CONFIG_KEY, next);
-    res.json({ ok: true, account: updated, config: next });
+    res.json({
+      ok: true,
+      account: { ...updated, webhookSecret: maskSecretToken(updated.webhookSecret), webhookSecretMasked: true },
+      config: maskMuseConfig(next)
+    });
   }));
 
   app.post("/api/muse-mail/accounts/:id/rotate-token", requireAuth, asyncRoute(async (req: Request, res: Response) => {
@@ -1970,10 +1990,16 @@ export function registerMuseMailRoutes(app: Express) {
       return;
     }
     const now = new Date().toISOString();
-    accounts[idx] = { ...accounts[idx], webhookSecret: `muse_${randomBytes(20).toString("hex")}`, updatedAt: now };
+    const newAccSecret = `muse_${randomBytes(20).toString("hex")}`;
+    accounts[idx] = { ...accounts[idx], webhookSecret: newAccSecret, updatedAt: now };
     const next: MuseWebhookConfig = { ...current, accounts, updatedAt: now };
     await writeJsonSetting(MUSE_CONFIG_KEY, next);
-    res.json({ ok: true, account: accounts[idx], config: next });
+    res.json({
+      ok: true,
+      account: { ...accounts[idx], webhookSecret: maskSecretToken(newAccSecret), webhookSecretMasked: true },
+      rotatedSecretOnce: newAccSecret,
+      config: maskMuseConfig(next)
+    });
   }));
 
   app.delete("/api/muse-mail/accounts/:id", requireAuth, asyncRoute(async (req: Request, res: Response) => {
@@ -1988,7 +2014,7 @@ export function registerMuseMailRoutes(app: Express) {
     const accounts = (current.accounts || []).filter((a) => a.id !== id);
     const next: MuseWebhookConfig = { ...current, accounts, updatedAt: new Date().toISOString() };
     await writeJsonSetting(MUSE_CONFIG_KEY, next);
-    res.json({ ok: true, config: next });
+    res.json({ ok: true, config: maskMuseConfig(next) });
   }));
 
   app.get("/api/muse-mail/reply-rules", requireAuth, asyncRoute(async (_req: Request, res: Response) => {
@@ -2130,13 +2156,16 @@ export function registerMuseMailRoutes(app: Express) {
       return;
     }
     const current = await getOrInitMuseConfig();
+    const newSecret = `muse_${randomBytes(20).toString("hex")}`;
     const next: MuseWebhookConfig = {
       ...current,
-      webhookSecret: `muse_${randomBytes(20).toString("hex")}`,
+      previousWebhookSecret: current.webhookSecret,
+      previousSecretExpiresAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      webhookSecret: newSecret,
       updatedAt: new Date().toISOString()
     };
     await writeJsonSetting(MUSE_CONFIG_KEY, next);
-    res.json({ config: next });
+    res.json({ config: maskMuseConfig(next), rotatedSecretOnce: newSecret });
   }));
 
   app.post("/api/muse-mail/simulate", requireAuth, asyncRoute(async (req: Request, res: Response) => {
