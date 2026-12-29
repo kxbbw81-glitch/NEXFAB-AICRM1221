@@ -67,6 +67,7 @@ import {
   loadAiEngineSettings, renderTeamSystemSettings, saveAiEngineSettings, stopCliWaitTicker
 } from "./modules/ai-engine-settings";
 import { initWecomPush, loadWecomPushSettings } from "./modules/notify-wecom";
+import { initSoundNotifier } from "./modules/sound-notifier";
 import { initGoldenGainWhatsAppWorkbench, openWhatsAppCustomerPicker, paintWaNavUnread, refreshWhatsAppWorkspace, renderWhatsAppThreads, startWaNavUnreadPolling, syncWhatsAppRefresh, warmUpGgWaConnection } from "./modules/whatsapp";
 import {
   type MaintenanceMatrixRow, type MaintenancePresetKey, createSalesDistillationFromUi, loadSalesDistillationWorkspace,
@@ -2897,6 +2898,7 @@ function installEvents() {
   }
   // 集成中心改为进入视图时才挂载（126 KB），不在启动期同步初始化
   setupApprovalEvents();
+  initSoundNotifier();
   qs<HTMLButtonElement>("#prospectRadarCloseButton")?.addEventListener("click", closeProspectRadar);
   qs<HTMLButtonElement>("#prospectRadarPlayButton")?.addEventListener("click", (event) => {
     const button = event.currentTarget as HTMLButtonElement;
