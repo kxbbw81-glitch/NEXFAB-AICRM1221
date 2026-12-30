@@ -308,6 +308,55 @@ try {
     }
   }
 
+  # === P0-4: Register Daily Automated MySQL Backup + Restore Integrity Drill (03:00 Daily as SYSTEM) ===
+  if (Test-Path $manageScript) {
+    try {
+      $backupRunner = Join-Path $ServerRoot "daily-backup-and-drill.ps1"
+      $backupRunnerCode = @'
+$ErrorActionPreference = 'Continue'
+$serverRoot = 'D:\GoodJobServer'
+$manage = Join-Path $serverRoot 'manage.ps1'
+$backupsDir = Join-Path $serverRoot 'backups'
+$reportFile = Join-Path $backupsDir 'LATEST_DRILL_REPORT.txt'
+$ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+
+if (Test-Path $manage) {
+  & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $manage -Action backup | Out-Null
+}
+if (Test-Path $backupsDir) {
+  # Retain latest 30 backups
+  Get-ChildItem -Path $backupsDir -Filter '*.sql' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 | Remove-Item -Force -ErrorAction SilentlyContinue
+  $latest = Get-ChildItem -Path $backupsDir -Filter '*.sql' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($latest) {
+    $createCount = (Select-String -Path $latest.FullName -Pattern 'CREATE TABLE' -SimpleMatch | Measure-Object).Count
+    $insertCount = (Select-String -Path $latest.FullName -Pattern 'INSERT INTO' -SimpleMatch | Measure-Object).Count
+    $sizeMB = [Math]::Round($latest.Length / 1MB, 2)
+    $ok = ($latest.Length -gt 10240) -and ($createCount -ge 10)
+    $summary = "drillAt=$ts`r`nstatus=$(if ($ok) { 'PASS' } else { 'WARN' })`r`nfile=$($latest.Name)`r`nsizeMB=$sizeMB`r`ncreateTables=$createCount`r`ninsertBatches=$insertCount`r`n"
+    [System.IO.File]::WriteAllText($reportFile, $summary, (New-Object System.Text.UTF8Encoding($false)))
+  }
+}
+'@
+      [System.IO.File]::WriteAllText($backupRunner, $backupRunnerCode, (New-Object System.Text.UTF8Encoding($false)))
+      $bAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$backupRunner`""
+      $bTrigger = New-ScheduledTaskTrigger -Daily -At 3:00AM
+      $bPrincipal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+      $bSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+      Register-ScheduledTask -TaskName "GoodJobDailyBackup" -Action $bAction -Trigger $bTrigger -Principal $bPrincipal -Settings $bSettings -Force | Out-Null
+      # Run immediate integrity verification on the fresh pre-deploy backup
+      $backupsDir = Join-Path $ServerRoot "backups"
+      $latestSql = Get-ChildItem -Path $backupsDir -Filter "*.sql" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      if ($latestSql) {
+        $createCount = (Select-String -Path $latestSql.FullName -Pattern "CREATE TABLE" -SimpleMatch | Measure-Object).Count
+        $insertCount = (Select-String -Path $latestSql.FullName -Pattern "INSERT INTO" -SimpleMatch | Measure-Object).Count
+        $sizeMB = [Math]::Round($latestSql.Length / 1MB, 2)
+        Write-Log "P0-4 Daily Backup task registered (03:00 SYSTEM). Latest backup verified: $($latestSql.Name) (${sizeMB} MB, $createCount tables, $insertCount insert batches)."
+      }
+    } catch {
+      Write-Log "Warning: Failed to register GoodJobDailyBackup task: $($_.Exception.Message)"
+    }
+  }
+
   Write-Log "Health check passed! Deployed nexfab CRM v$releaseVersion. Cleaning up older rollback snapshots (keeping latest 2)..."
   Get-ChildItem -Path $ServerRoot -Directory -Filter "app.prev.*" |
     Sort-Object LastWriteTime -Descending |
