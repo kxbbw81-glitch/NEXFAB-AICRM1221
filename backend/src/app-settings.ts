@@ -8,12 +8,14 @@ import type { Pool } from "mysql2/promise";
 
 let poolRef: Pool | null = null;
 
-export function ensureAppSettingsSchema(pool: Pool) {
-  return pool.query(`CREATE TABLE IF NOT EXISTS app_settings (
+export async function ensureAppSettingsSchema(pool: Pool) {
+  await pool.query(`CREATE TABLE IF NOT EXISTS app_settings (
     setting_key VARCHAR(120) PRIMARY KEY,
-    setting_value TEXT NOT NULL,
+    setting_value LONGTEXT NOT NULL,
     updated_at DATETIME(3) NOT NULL
   )`);
+  // Upgrade legacy TEXT (64KB cap) to LONGTEXT (4GB) so suppression/webhook_events/audit logs never truncate
+  await pool.query(`ALTER TABLE app_settings MODIFY COLUMN setting_value LONGTEXT NOT NULL`).catch(() => undefined);
 }
 
 export function setAppSettingsPool(pool: Pool | null) {
