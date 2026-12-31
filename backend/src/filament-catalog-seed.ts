@@ -1,4 +1,4 @@
-// Auto-synced from 3d-filament-export-quote v6.9 (91 SKUs A-Z, FX=6.65, 18 TDS linked, 0-volumetric 34x23x42cm carton)
+// Auto-synced from 3d-filament-export-quote v6.19 (94 SKUs A-Z, FX=6.65, 18 TDS linked, 0-volumetric 34x23x42cm carton)
 export interface FilamentCatalogSeedItem {
   seedKey: string;
   sku: string;
@@ -30,7 +30,7 @@ export interface FilamentCatalogSeedItem {
   tags: string[];
 }
 
-export const FILAMENT_CATALOG_VERSION = "v6.9";
+export const FILAMENT_CATALOG_VERSION = "v6.19";
 export const FILAMENT_DEFAULT_FX = 6.65;
 export const FILAMENT_QUOTE_VALID_DAYS = 7;
 export const FILAMENT_CATALOG_SEED: FilamentCatalogSeedItem[] = [
@@ -3192,6 +3192,105 @@ export const FILAMENT_CATALOG_SEED: FilamentCatalogSeedItem[] = [
       "特种料(毛利≥20%/无免样)",
       "v6.9",
       "已关联TDS物性"
+    ]
+  },
+  {
+    "seedKey": "kld_petg_clear_rainbow",
+    "sku": "KLD-1688-6068750792627",
+    "model": "PETG Clear Rainbow (Rainbow Glaze)",
+    "nameZh": "PETG 透明彩虹 (科雷迪 · Rainbow Glaze)",
+    "nameEn": "PETG Clear Rainbow (Rainbow Glaze)",
+    "category": "通用耗材",
+    "unit": "spool",
+    "price": 4.38,
+    "currency": "USD",
+    "costPrice": 20.99,
+    "costCurrency": "CNY",
+    "hsCode": "3916.90.90",
+    "material": "PETG",
+    "color": "透明彩虹 (Rainbow Glaze)",
+    "sizeSpec": "1.75mm · 1kg/卷",
+    "netWeight": 1,
+    "packWeight": 1.31,
+    "packLength": 34,
+    "packWidth": 23,
+    "packHeight": 42,
+    "unitsPerCarton": 10,
+    "moq": 100,
+    "certifications": "RoHS / REACH / MSDS",
+    "descriptionZh": "PETG 透明彩虹 (科雷迪 · Rainbow Glaze)｜供应商：科雷迪 (SKU: KLD-1688-6068750792627)｜实测单盒：21.1×19.8×6.3cm (1.31kg)，10卷标准箱：34×23×42cm / 13.1kg (0.03284 CBM · 0抛重)",
+    "descriptionEn": "PETG Clear Rainbow (Rainbow Glaze) | Supplier: KLD (SKU: KLD-1688-6068750792627) | Box: 21.1x19.8x6.3cm (1.31kg), 10-roll master carton: 34x23x42cm / 13.1kg (0.03284 CBM)",
+    "tags": [
+      "通用耗材",
+      "常规料(毛利≥12%/支持免样)",
+      "科雷迪",
+      "v6.19"
+    ]
+  },
+  {
+    "seedKey": "kld_petg_fluo",
+    "sku": "KLD-1688-6064715330414",
+    "model": "Fluorescent PETG",
+    "nameZh": "PETG 荧光色 (科雷迪 · 荧光黄/荧光绿)",
+    "nameEn": "Fluorescent PETG",
+    "category": "通用耗材",
+    "unit": "spool",
+    "price": 4.38,
+    "currency": "USD",
+    "costPrice": 20.99,
+    "costCurrency": "CNY",
+    "hsCode": "3916.90.90",
+    "material": "PETG",
+    "color": "荧光黄 (Fluo Yellow)，荧光绿 (Fluo Green)",
+    "sizeSpec": "1.75mm · 1kg/卷",
+    "netWeight": 1,
+    "packWeight": 1.31,
+    "packLength": 34,
+    "packWidth": 23,
+    "packHeight": 42,
+    "unitsPerCarton": 10,
+    "moq": 100,
+    "certifications": "RoHS / REACH / MSDS",
+    "descriptionZh": "PETG 荧光色 (科雷迪 · 荧光黄/荧光绿)｜供应商：科雷迪 (荧光黄 KLD-1688-6064715330414 / 荧光绿 KLD-1688-6064715330415)｜实测单盒：21.1×19.8×6.3cm (1.31kg)，10卷标准箱：34×23×42cm / 13.1kg (0.03284 CBM · 0抛重)",
+    "descriptionEn": "Fluorescent PETG (Fluo Yellow / Fluo Green) | Supplier: KLD (KLD-1688-6064715330414 / 6064715330415) | Box: 21.1x19.8x6.3cm (1.31kg), 10-roll master carton: 34x23x42cm / 13.1kg (0.03284 CBM)",
+    "tags": [
+      "通用耗材",
+      "常规料(毛利≥12%/支持免样)",
+      "科雷迪",
+      "v6.19"
+    ]
+  },
+  {
+    "seedKey": "cdw_pla_ceramic_white",
+    "sku": "CDW-1688-6177690722565",
+    "model": "PLA+ Ceramic White (AC9003)",
+    "nameZh": "PLA+Bio 瓷白色 (彩多屋 · Ceramic White)",
+    "nameEn": "PLA+ Ceramic White (AC9003)",
+    "category": "通用耗材",
+    "unit": "spool",
+    "price": 7.94,
+    "currency": "USD",
+    "costPrice": 38,
+    "costCurrency": "CNY",
+    "hsCode": "3916.90.90",
+    "material": "PLA+",
+    "color": "瓷白色 (Ceramic White AC9003)",
+    "sizeSpec": "1.75mm · 1kg/卷 (另有200g/3kg装)",
+    "netWeight": 1,
+    "packWeight": 1.31,
+    "packLength": 34,
+    "packWidth": 23,
+    "packHeight": 42,
+    "unitsPerCarton": 10,
+    "moq": 100,
+    "certifications": "RoHS / REACH / MSDS",
+    "descriptionZh": "PLA+Bio 瓷白色 (彩多屋 · Ceramic White AC9003)｜供应商：彩多屋 (SKU: CDW-1688-6177690722565，另有200g装¥13.9 / 3kg装¥119)｜实测单盒：21.1×19.8×6.3cm (1.31kg)，10卷标准箱：34×23×42cm / 13.1kg (0.03284 CBM · 0抛重)",
+    "descriptionEn": "PLA+Bio Ceramic White (AC9003) | Supplier: CDW (SKU: CDW-1688-6177690722565) | Box: 21.1x19.8x6.3cm (1.31kg), 10-roll master carton: 34x23x42cm / 13.1kg (0.03284 CBM)",
+    "tags": [
+      "通用耗材",
+      "常规料(毛利≥12%/支持免样)",
+      "彩多屋",
+      "v6.19"
     ]
   }
 ];

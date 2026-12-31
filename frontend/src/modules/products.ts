@@ -972,8 +972,8 @@ export async function bulkDeleteProducts() {
 
 export async function importFilamentCatalog(button?: HTMLButtonElement) {
   const confirmed = await confirmAction({
-    title: "导入 / 同步 3D 打印耗材标准库（v6.9 · A–Z 实盘库）",
-    message: "将同步最新 v6.9 标准库（含 100% 颜色两级 SKU、18 项 TDS 物性关联、实测 0 抛重箱规 34×23×42cm、默认汇率 6.65 及双轨毛利标签）。",
+    title: "导入 / 同步 3D 打印耗材标准库（v6.19 · 94 SKU 实盘库）",
+    message: "将同步最新 v6.19 标准库共 94 款产品（含科雷迪 PETG 透明彩虹/荧光色、彩多屋 PLA+Bio 瓷白色、18 项 TDS 物性关联、实测 0 抛重箱规 34×23×42cm、默认汇率 6.65 及 SOP v5.1 定价）。",
     consequences: [
       "新增未导入的 SKU，并自动将已有标准 FLM-* 产品的成本价、校准单色 SKU 及 TDS 摘要升级至 v6.6",
       "您自行创建的非 FLM-* 自定义产品完全不受影响，不会被覆盖"

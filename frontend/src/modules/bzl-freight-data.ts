@@ -1,13 +1,19 @@
-// Auto-synced from 3d-filament-export-quote v6.9 BZL 24-country real freight summary (2026-12-21)
+// Auto-synced from 3d-filament-export-quote v6.19 BZL 24-country real freight summary + SOP v5.1
 export const BZL_DEFAULT_FX = 6.65;
+export const BZL_SAMPLE_QUOTE_VALID_DAYS = 30;
 export const BZL_QUOTE_VALID_DAYS = 7;
 export const BZL_COMPLIANCE_RULES = {
   forbidSeaRailDdpMention: true,
   bulkQuoteTerms: "EXW Zhongshan / FOB Shenzhen or Guangzhou (freight quoted separately)",
   regularMinMarginPct: 12,
   specialtyMinMarginPct: 20,
-  regularFreeSampleRolls: 3,
-  specialtyFreeSampleRolls: 0
+  pa12CfExceptionMarginPct: 15,
+  pa12CfRefPricesUsd: { sample: 48.3, tier100: 46.0, tier500: 43.7, tier2000: 41.4 },
+  ppaCfGuardPriceUsd: 56.14,
+  regularFreeSampleCombos: 5,
+  specialtyFreeSampleRolls: 0,
+  sampleCreditRule: "1/5 credited per 100 rolls (100kg) bulk order, fully credited at 500 rolls",
+  defaultPaymentMethod: "T/T bank transfer (bank details in PI only; never proactively offer PayPal)"
 } as const;
 
 export const BZL_FREIGHT_SUMMARY: Record<string, unknown> = {
