@@ -153,6 +153,7 @@ export function resetHostingerWebhookRuntimeState() {
   bannedIps.clear();
   mailboxRateWindow.clear();
   globalRateWindow.length = 0;
+  ephemeralBodyUrls.clear();
   testHooks = {};
 }
 
@@ -161,6 +162,22 @@ const ipAuthFailures = new Map<string, number[]>();
 const bannedIps = new Map<string, number>(); // ip -> unbanAtMs
 const mailboxRateWindow = new Map<string, number[]>();
 const globalRateWindow: number[] = [];
+// Ephemeral in-memory bodyUrl handoff ONLY for empty-plainBody DSN classification (never persisted/logged/returned)
+const ephemeralBodyUrls = new Map<string, string>();
+
+async function fetchEphemeralBounceEmlText(signedUrl: string): Promise<string> {
+  if (!/^https:\/\//i.test(signedUrl) && !/^http:\/\/127\.0\.0\.1(?::\d+)?\//i.test(signedUrl)) {
+    return "";
+  }
+  try {
+    const res = await fetch(signedUrl, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return "";
+    const text = await res.text();
+    return text.slice(0, 262_144);
+  } catch {
+    return "";
+  }
+}
 
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -453,8 +470,27 @@ export async function processWebhookEventById(eventRecordId: string): Promise<We
     const subject = String(data.subject || "");
     const plainBody = String(data.plainBody || "");
     const htmlBody = String(data.htmlBody || "");
-    const bodyText = plainBody || htmlBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    let bodyText = plainBody || htmlBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     const authResults = String(data.authenticationResults || "");
+
+    // Take & immediately evict ephemeral signed bodyUrl from memory (never persisted or logged)
+    const ephemeralUrl = ephemeralBodyUrls.get(ev.id) || "";
+    if (ephemeralUrl) ephemeralBodyUrls.delete(ev.id);
+
+    // Hostinger MailChannels multipart/report DSNs often arrive with empty plainBody;
+    // fetch raw .eml in memory solely to extract original recipient & 4xx/5xx status for suppression.
+    if (
+      bodyText.length < 40 &&
+      ephemeralUrl &&
+      /(mailer-daemon|postmaster|mail-daemon|delivery|bounce|undeliverable|returned mail|delivery status|delivery failure|退信)/i.test(
+        `${fromRaw} ${subject}`
+      )
+    ) {
+      const emlText = await fetchEphemeralBounceEmlText(ephemeralUrl);
+      if (emlText) {
+        bodyText = emlText;
+      }
+    }
 
     // Unknown event type: keep raw, do not classify
     if (ev.eventType && ev.eventType !== "message.received") {
@@ -819,6 +855,14 @@ export function registerHostingerWebhookRoutes(app: Express) {
         return;
       }
 
+      // Capture raw bodyUrl in memory before redacting (only for empty-plainBody DSN fallback)
+      const rawDataObj =
+        rawBody.data && typeof rawBody.data === "object" && !Array.isArray(rawBody.data)
+          ? (rawBody.data as Record<string, unknown>)
+          : {};
+      const rawBodyUrl = typeof rawDataObj.bodyUrl === "string" ? rawDataObj.bodyUrl.trim() : "";
+      const rawPlainLen = String(rawDataObj.plainBody || "").trim().length;
+
       // Redact bodyUrl before persisting
       const { sanitized, bodyUrlRedacted } = redactPayload(rawBody);
       const now = new Date().toISOString();
@@ -848,6 +892,11 @@ export function registerHostingerWebhookRoutes(app: Express) {
         complaint: false,
         source: "webhook"
       };
+
+      if (rawBodyUrl && rawPlainLen < 40) {
+        ephemeralBodyUrls.set(record.id, rawBodyUrl);
+        setTimeout(() => ephemeralBodyUrls.delete(record.id), 60_000).unref();
+      }
 
       events.unshift(record);
       await writeWebhookEvents(events);
