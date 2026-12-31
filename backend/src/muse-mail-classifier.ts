@@ -121,6 +121,7 @@ export function extractBounceRecipient(
     /Final-Recipient\s*:\s*(?:rfc822\s*;\s*)?([^\s<>\r\n,;]+@[^\s<>\r\n,;]+)/i,
     /Original-Recipient\s*:\s*(?:rfc822\s*;\s*)?([^\s<>\r\n,;]+@[^\s<>\r\n,;]+)/i,
     /X-Failed-Recipients\s*:\s*([^\s<>\r\n,;]+@[^\s<>\r\n,;]+)/i,
+    /(?:^|[\r\n])\s*<([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})>\s*:/i,
     /(?:failed\s+for|deliver(?:ing)?\s+to|recipient\s+address|could\s+not\s+be\s+delivered\s+to|undeliverable\s+to)\s*[:<]?\s*([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/i
   ];
 
